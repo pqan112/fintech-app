@@ -1,0 +1,28 @@
+# deps / build
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# env / secrets
+.env
+.env.*
+!.env.example
+
+# python tooling (graphify)
+.venv/
+__pycache__/
+
+# graphify output (rebuilt locally by git hooks)
+graphify-out/
+
+# claude local overrides
+.claude/settings.local.json
+
+# os / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

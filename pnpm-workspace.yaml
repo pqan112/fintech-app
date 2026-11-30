@@ -1,0 +1,9 @@
+packages:
+  - apps/*
+  - packages/*
+
+# pnpm blocks dependency install scripts by default (supply-chain safety).
+# Allow only what we need.
+allowBuilds:
+  '@swc/core': true
+  '@nestjs/core': false

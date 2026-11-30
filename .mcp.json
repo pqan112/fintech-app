@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "memory-graph": {
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "@modelcontextprotocol/server-memory"],
+      "env": {
+        "MEMORY_FILE_PATH": "D:/workspace/fintech/.memory/memory-graph.jsonl"
+      }
+    }
+  }
+}
