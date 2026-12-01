@@ -1,0 +1,16 @@
+{"type":"entity","name":"Lesson-01","entityType":"Lesson","observations":["Native WebSocket basics: RealtimeGateway, WsClient, useConnection, ConnectionPanel","Committed 3546612"]}
+{"type":"entity","name":"Lesson-02","entityType":"Lesson","observations":["Typed WS protocol: envelope {type,seq,timestamp,payload}, zod schemas in packages/shared/src/protocol","Server→client ServerEvent union; client→server ClientCommand {type,requestId,payload}","Stub market feed (1 tick/s) emits PRICE_UPDATE + TRADE_CREATED; replaced in Lesson 03","Finished 2026-12-01, awaiting commit"]}
+{"type":"entity","name":"Decision-Zod-Validation","entityType":"Decision","observations":["Use zod 4 for boundary validation; types via z.infer (single source of truth)","User chose zod over hand-written guards for a modern app","Parsers return ParseResult, never throw"]}
+{"type":"entity","name":"Decision-Own-Protocol-Dispatch","entityType":"Decision","observations":["WsAdapter messageParser routes every frame as raw text to one @SubscribeMessage(RAW_FRAME) handler","Nest keeps transport (maxPayload, backpressure); app owns protocol (zod parse, ERROR reply, exhaustive switch in CommandHandler)","Why: decorator routing silently drops unroutable frames; matches how big exchanges route explicitly"]}
+{"type":"entity","name":"Decision-Per-Connection-Seq","entityType":"Decision","observations":["seq is per connection, starts at 1, assigned only in ClientConnection.send; Lesson 05 revisits per-stream seq + replay"]}
+{"type":"entity","name":"Decision-Lenient-Server-Event-Schema","entityType":"Decision","observations":["Server events use z.object (strip unknown keys) for forward compatibility"]}
+{"type":"entity","name":"Decision-Husky-LintStaged","entityType":"Decision","observations":["husky pre-commit: pnpm lint-staged (prettier) then graphify update .; aborts commit if graphify fails","graphify-out is git-ignored so hook does not git add it","husky sets core.hooksPath=.husky/_, so old graphify hooks in .git/hooks (post-commit/checkout/merge/rewrite) no longer run"]}
+{"type":"entity","name":"Pitfall-Gitignored-Git-Add","entityType":"Pitfall","observations":["git add on a git-ignored path exits 1; inside a husky hook (sh -e) it aborts every commit"]}
+{"type":"entity","name":"Pitfall-Float-Prices","entityType":"Pitfall","observations":["Prices as JSON numbers lose precision; DecimalStringSchema rejects numbers"]}
+{"type":"relation","from":"Lesson-02","to":"Lesson-01","relationType":"builds on"}
+{"type":"relation","from":"Lesson-02","to":"Decision-Zod-Validation","relationType":"implements"}
+{"type":"relation","from":"Lesson-02","to":"Decision-Own-Protocol-Dispatch","relationType":"implements"}
+{"type":"relation","from":"Lesson-02","to":"Decision-Per-Connection-Seq","relationType":"implements"}
+{"type":"relation","from":"Lesson-02","to":"Decision-Lenient-Server-Event-Schema","relationType":"implements"}
+{"type":"relation","from":"Lesson-02","to":"Pitfall-Float-Prices","relationType":"prevents"}
+{"type":"relation","from":"Decision-Husky-LintStaged","to":"Pitfall-Gitignored-Git-Add","relationType":"avoids"}

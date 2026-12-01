@@ -1,0 +1,39 @@
+import { randomUUID } from 'node:crypto';
+import { Injectable } from '@nestjs/common';
+import type { MarketSymbol } from '@fintech/shared';
+import type { WebSocket } from 'ws';
+import { ClientConnection } from './client-connection.js';
+
+/** All open connections. Shared by the gateway (add/remove) and publishers (who to send to). */
+@Injectable()
+export class ConnectionRegistry {
+  private readonly connections = new Map<WebSocket, ClientConnection>();
+
+  add(socket: WebSocket): ClientConnection {
+    const connection = new ClientConnection(randomUUID(), socket);
+    this.connections.set(socket, connection);
+    return connection;
+  }
+
+  remove(socket: WebSocket): ClientConnection | undefined {
+    const connection = this.connections.get(socket);
+    this.connections.delete(socket);
+    return connection;
+  }
+
+  get(socket: WebSocket): ClientConnection | undefined {
+    return this.connections.get(socket);
+  }
+
+  get size(): number {
+    return this.connections.size;
+  }
+
+  all(): IterableIterator<ClientConnection> {
+    return this.connections.values();
+  }
+
+  subscribersOf(symbol: MarketSymbol): ClientConnection[] {
+    return [...this.connections.values()].filter((c) => c.subscriptions.has(symbol));
+  }
+}

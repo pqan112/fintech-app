@@ -1,0 +1,23 @@
+pnpm lint-staged
+
+echo "Updating Graphify knowledge graph..."
+
+# Same settings as graphify's own git hook: reproducible clustering, sequential on Windows.
+export PYTHONHASHSEED=0
+export GRAPHIFY_MAX_WORKERS="${GRAPHIFY_MAX_WORKERS:-1}"
+
+# Prefer the project venv, fall back to graphify on PATH.
+if [ -x .venv/Scripts/graphify.exe ]; then
+  GRAPHIFY=.venv/Scripts/graphify.exe
+elif [ -x .venv/bin/graphify ]; then
+  GRAPHIFY=.venv/bin/graphify
+else
+  GRAPHIFY=graphify
+fi
+
+if ! "$GRAPHIFY" update .; then
+  echo "Graphify update failed. Commit aborted."
+  exit 1
+fi
+
+# graphify-out/ is git-ignored (rebuilt locally), so it is not staged here.

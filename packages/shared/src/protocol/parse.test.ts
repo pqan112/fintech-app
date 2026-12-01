@@ -1,0 +1,149 @@
+import { describe, expect, it } from 'vitest';
+import { parseClientCommand, parseServerEvent } from './parse.js';
+
+const frame = (value: unknown) => JSON.stringify(value);
+const envelope = (type: string, payload: unknown) => ({
+  type,
+  seq: 1,
+  timestamp: '2026-12-01T10:00:00.000Z',
+  payload,
+});
+
+describe('parseServerEvent', () => {
+  it('accepts a valid PRICE_UPDATE and narrows the payload type', () => {
+    const result = parseServerEvent(
+      frame(
+        envelope('PRICE_UPDATE', {
+          symbol: 'BTCUSDT',
+          price: '90001.23',
+          bid: '90001.20',
+          ask: '90001.26',
+        }),
+      ),
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok && result.value.type === 'PRICE_UPDATE') {
+      // Compiles only because the union is narrowed by `type`.
+      expect(result.value.payload.price).toBe('90001.23');
+    }
+  });
+
+  it('accepts every event type the server sends', () => {
+    const samples = [
+      envelope('WELCOME', { clientId: 'c1', serverTime: '2026-12-01T10:00:00.000Z' }),
+      envelope('SERVER_TIME', { serverTime: '2026-12-01T10:00:00.000Z' }),
+      envelope('SUBSCRIBED', { requestId: 'r1', subscriptions: ['BTCUSDT'] }),
+      envelope('UNSUBSCRIBED', { requestId: 'r2', subscriptions: [] }),
+      envelope('ECHO', { requestId: 'r3', text: 'hi' }),
+      envelope('TRADE_CREATED', {
+        tradeId: 't1',
+        symbol: 'ETHUSDT',
+        price: '3000.10',
+        quantity: '0.5',
+        side: 'SELL',
+      }),
+      envelope('ERROR', { code: 'INVALID_JSON', message: 'bad' }),
+    ];
+    for (const sample of samples) expect(parseServerEvent(frame(sample)).ok).toBe(true);
+  });
+
+  it('rejects a price sent as a JSON number (float)', () => {
+    const result = parseServerEvent(
+      frame(envelope('PRICE_UPDATE', { symbol: 'BTCUSDT', price: 90001.23, bid: '1', ask: '1' })),
+    );
+    expect(result).toMatchObject({ ok: false, error: { code: 'INVALID_MESSAGE' } });
+  });
+
+  it.each(['-1', '1e5', '01.5', '1.', ' 1', 'NaN'])('rejects malformed decimal "%s"', (price) => {
+    const result = parseServerEvent(
+      frame(envelope('PRICE_UPDATE', { symbol: 'BTCUSDT', price, bid: '1', ask: '1' })),
+    );
+    expect(result.ok).toBe(false);
+  });
+
+  it('rejects an unknown symbol', () => {
+    const result = parseServerEvent(
+      frame(envelope('PRICE_UPDATE', { symbol: 'DOGEUSDT', price: '1', bid: '1', ask: '1' })),
+    );
+    expect(result.ok).toBe(false);
+  });
+
+  it('rejects a missing or invalid envelope field', () => {
+    const base = envelope('SERVER_TIME', { serverTime: '2026-12-01T10:00:00.000Z' });
+    expect(parseServerEvent(frame({ ...base, seq: 0 })).ok).toBe(false);
+    expect(parseServerEvent(frame({ ...base, seq: 1.5 })).ok).toBe(false);
+    expect(parseServerEvent(frame({ ...base, timestamp: 'yesterday' })).ok).toBe(false);
+    const noSeq: Partial<typeof base> = { ...base };
+    delete noSeq.seq;
+    expect(parseServerEvent(frame(noSeq)).ok).toBe(false);
+  });
+
+  it('reports INVALID_JSON for a non-JSON frame', () => {
+    expect(parseServerEvent('not json')).toEqual({
+      ok: false,
+      error: { code: 'INVALID_JSON', message: 'Frame is not valid JSON' },
+    });
+  });
+
+  it('reports UNSUPPORTED_TYPE for an unknown type', () => {
+    expect(parseServerEvent(frame(envelope('MOON', {})))).toMatchObject({
+      ok: false,
+      error: { code: 'UNSUPPORTED_TYPE', message: 'Unsupported type "MOON"' },
+    });
+  });
+
+  it('strips unknown payload fields (forward compatible)', () => {
+    const result = parseServerEvent(
+      frame(envelope('SERVER_TIME', { serverTime: '2026-12-01T10:00:00.000Z', extra: 1 })),
+    );
+    expect(result.ok && result.value.payload).toEqual({ serverTime: '2026-12-01T10:00:00.000Z' });
+  });
+});
+
+describe('parseClientCommand', () => {
+  it('accepts a valid SUBSCRIBE', () => {
+    const result = parseClientCommand(
+      frame({ type: 'SUBSCRIBE', requestId: 'r1', payload: { symbols: ['BTCUSDT', 'SOLUSDT'] } }),
+    );
+    expect(result).toEqual({
+      ok: true,
+      value: { type: 'SUBSCRIBE', requestId: 'r1', payload: { symbols: ['BTCUSDT', 'SOLUSDT'] } },
+    });
+  });
+
+  it('rejects an empty symbol list and keeps the requestId in the error', () => {
+    const result = parseClientCommand(
+      frame({ type: 'SUBSCRIBE', requestId: 'r9', payload: { symbols: [] } }),
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_MESSAGE', requestId: 'r9' },
+    });
+  });
+
+  it('rejects a command without requestId', () => {
+    const result = parseClientCommand(frame({ type: 'ECHO', payload: { text: 'hi' } }));
+    expect(result).toMatchObject({ ok: false, error: { code: 'INVALID_MESSAGE' } });
+  });
+
+  it('reports UNSUPPORTED_TYPE for a server-only type sent by a client', () => {
+    const result = parseClientCommand(
+      frame({ type: 'PRICE_UPDATE', requestId: 'r1', payload: {} }),
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: 'UNSUPPORTED_TYPE', requestId: 'r1' },
+    });
+  });
+
+  it('treats JSON that is not an object as INVALID_MESSAGE', () => {
+    expect(parseClientCommand('42')).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_MESSAGE' },
+    });
+    expect(parseClientCommand('null')).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_MESSAGE' },
+    });
+  });
+});

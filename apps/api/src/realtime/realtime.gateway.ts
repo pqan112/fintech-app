@@ -1,67 +1,72 @@
-import { randomUUID } from 'node:crypto';
 import { Logger, type OnModuleDestroy } from '@nestjs/common';
 import {
   ConnectedSocket,
   MessageBody,
   SubscribeMessage,
   WebSocketGateway,
-  WebSocketServer,
   type OnGatewayConnection,
   type OnGatewayDisconnect,
   type OnGatewayInit,
-  type WsResponse,
 } from '@nestjs/websockets';
-import { WebSocket, type WebSocketServer as WsServer } from 'ws';
+import { parseClientCommand } from '@fintech/shared';
+import type { WebSocket } from 'ws';
+import { CommandHandler } from './command-handler.js';
+import { ConnectionRegistry } from './connection-registry.js';
+import { RAW_FRAME } from './ws-adapter.js';
 
 export const SERVER_TIME_INTERVAL_MS = 1000;
 
 /**
- * Lesson 01: the smallest useful native WebSocket gateway.
+ * Lesson 02: the gateway is the protocol BOUNDARY, nothing more.
  *
- * Messages use Nest WsAdapter's routing convention `{ event, data }`:
- * the adapter reads `event` to pick the @SubscribeMessage handler.
- * Lesson 02 replaces this with our own typed protocol (type/seq/timestamp/payload).
+ *   raw text ──► parseClientCommand (zod) ──ok──► CommandHandler (business)
+ *                                        └─err─► ERROR event back to the sender
+ *
+ * It owns connection lifecycle and validation. It does not know what SUBSCRIBE means,
+ * and it does not build envelopes (ClientConnection.send does).
  */
 @WebSocketGateway({ path: '/ws' })
 export class RealtimeGateway
   implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect, OnModuleDestroy
 {
   private readonly logger = new Logger(RealtimeGateway.name);
-  /** One id per open socket, so logs and the UI can tell connections apart. */
-  private readonly clientIds = new Map<WebSocket, string>();
   private serverTimeTimer: NodeJS.Timeout | undefined;
 
-  @WebSocketServer()
-  private server!: WsServer;
+  constructor(
+    private readonly registry: ConnectionRegistry,
+    private readonly commands: CommandHandler,
+  ) {}
 
   afterInit(): void {
     // Server push: nobody asked for this message. HTTP request/response cannot do that.
     this.serverTimeTimer = setInterval(() => this.broadcastServerTime(), SERVER_TIME_INTERVAL_MS);
   }
 
-  handleConnection(client: WebSocket): void {
-    const clientId = randomUUID();
-    this.clientIds.set(client, clientId);
-    this.logger.log(`connected ${clientId} (open: ${this.clientIds.size})`);
-    this.send(client, 'welcome', { clientId, serverTime: new Date().toISOString() });
+  handleConnection(socket: WebSocket): void {
+    const connection = this.registry.add(socket);
+    this.logger.log(`connected ${connection.id} (open: ${this.registry.size})`);
+    connection.send('WELCOME', { clientId: connection.id, serverTime: new Date().toISOString() });
   }
 
-  handleDisconnect(client: WebSocket): void {
-    const clientId = this.clientIds.get(client);
-    this.clientIds.delete(client);
-    this.logger.log(`disconnected ${clientId ?? 'unknown'} (open: ${this.clientIds.size})`);
+  handleDisconnect(socket: WebSocket): void {
+    const connection = this.registry.remove(socket);
+    this.logger.log(`disconnected ${connection?.id ?? 'unknown'} (open: ${this.registry.size})`);
   }
 
-  /** Request/response over the socket: the returned value is sent back to the same client. */
-  @SubscribeMessage('echo')
-  handleEcho(
-    @ConnectedSocket() client: WebSocket,
-    @MessageBody() data: unknown,
-  ): WsResponse<unknown> {
-    this.logger.debug(
-      `echo from ${this.clientIds.get(client) ?? 'unknown'} - data: ${JSON.stringify(data)}`,
-    );
-    return { event: 'echo', data };
+  /** Every frame lands here as raw text (see ws-adapter.ts). */
+  @SubscribeMessage(RAW_FRAME)
+  handleFrame(@ConnectedSocket() socket: WebSocket, @MessageBody() raw: string): void {
+    const connection = this.registry.get(socket);
+    if (!connection) return;
+
+    const result = parseClientCommand(raw);
+    if (!result.ok) {
+      // Debug level: a public socket must not let any client flood the logs.
+      this.logger.debug(`rejected frame from ${connection.id}: ${result.error.code}`);
+      connection.send('ERROR', result.error);
+      return;
+    }
+    this.commands.handle(connection, result.value);
   }
 
   onModuleDestroy(): void {
@@ -70,16 +75,7 @@ export class RealtimeGateway
   }
 
   private broadcastServerTime(): void {
-    // this.server is the underlying `ws` WebSocketServer; .clients holds every connected socket.
-    if (this.server.clients.size === 0) return;
-    const message = JSON.stringify({ event: 'server-time', data: new Date().toISOString() });
-    for (const client of this.server.clients) {
-      // Only OPEN sockets can send. CLOSING/CLOSED sockets would throw or drop the frame.
-      if (client.readyState === WebSocket.OPEN) client.send(message);
-    }
-  }
-
-  private send(client: WebSocket, event: string, data: unknown): void {
-    if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify({ event, data }));
+    const serverTime = new Date().toISOString();
+    for (const connection of this.registry.all()) connection.send('SERVER_TIME', { serverTime });
   }
 }

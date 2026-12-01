@@ -1,18 +1,21 @@
 import type { AddressInfo } from 'node:net';
 import type { INestApplication } from '@nestjs/common';
-import { WsAdapter } from '@nestjs/platform-ws';
 import { Test } from '@nestjs/testing';
+import {
+  parseServerEvent,
+  type ServerEvent,
+  type ServerEventOf,
+  type ServerEventType,
+} from '@fintech/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { RealtimeModule } from './realtime.module.js';
-
-interface Frame {
-  event: string;
-  data: unknown;
-}
+import { STUB_FEED_INTERVAL_MS } from './stub-market-feed.js';
+import { createWsAdapter } from './ws-adapter.js';
 
 /**
  * Integration test: real Nest app, real HTTP upgrade, real WebSocket frames.
- * The client is Node's built-in WebSocket (same API as the browser's).
+ * Every frame the server sends is run through the SHARED parser, so these tests
+ * also prove the server never emits something the client would reject.
  */
 describe('RealtimeGateway', () => {
   let app: INestApplication;
@@ -22,7 +25,7 @@ describe('RealtimeGateway', () => {
   beforeEach(async () => {
     const moduleRef = await Test.createTestingModule({ imports: [RealtimeModule] }).compile();
     app = moduleRef.createNestApplication({ logger: false });
-    app.useWebSocketAdapter(new WsAdapter(app));
+    app.useWebSocketAdapter(createWsAdapter(app));
     await app.listen(0); // port 0: the OS picks a free port
     const { port } = app.getHttpServer().address() as AddressInfo;
     url = `ws://127.0.0.1:${port}/ws`;
@@ -33,14 +36,17 @@ describe('RealtimeGateway', () => {
     await app.close();
   });
 
-  /** Opens a socket and returns a helper that waits for the next frame of a given event. */
   async function connect() {
     const socket = new WebSocket(url);
     sockets.push(socket);
-    const frames: Frame[] = [];
+    const frames: ServerEvent[] = [];
+    const all: ServerEvent[] = [];
     const waiters: Array<() => void> = [];
     socket.addEventListener('message', (ev) => {
-      frames.push(JSON.parse(String(ev.data)) as Frame);
+      const result = parseServerEvent(String(ev.data));
+      if (!result.ok) throw new Error(`server sent an invalid frame: ${result.error.message}`);
+      frames.push(result.value);
+      all.push(result.value);
       waiters.splice(0).forEach((wake) => wake());
     });
     await new Promise<void>((resolve, reject) => {
@@ -48,42 +54,104 @@ describe('RealtimeGateway', () => {
       socket.addEventListener('error', () => reject(new Error('connect failed')), { once: true });
     });
 
-    async function next(event: string): Promise<Frame> {
+    /** Waits for (and removes) the next event of a type; optional extra filter. */
+    async function next<T extends ServerEventType>(
+      type: T,
+      match: (e: ServerEventOf<T>) => boolean = () => true,
+    ): Promise<ServerEventOf<T>> {
       for (;;) {
-        const index = frames.findIndex((f) => f.event === event);
-        if (index !== -1) return frames.splice(index, 1)[0]!;
+        const index = frames.findIndex((f) => f.type === type && match(f as ServerEventOf<T>));
+        if (index !== -1) return frames.splice(index, 1)[0] as ServerEventOf<T>;
         await new Promise<void>((wake) => waiters.push(wake));
       }
     }
-    return { socket, next };
+    const send = (value: unknown) =>
+      socket.send(typeof value === 'string' ? value : JSON.stringify(value));
+    return { socket, next, send, all };
   }
 
-  it('sends a welcome frame with a client id on connect', async () => {
+  it('sends WELCOME in the { type, seq, timestamp, payload } envelope', async () => {
     const { next } = await connect();
-    const welcome = await next('welcome');
-    expect(welcome.data).toMatchObject({ clientId: expect.any(String) });
-  });
-
-  it('echoes data back to the sender', async () => {
-    const { socket, next } = await connect();
-    socket.send(JSON.stringify({ event: 'echo', data: { hello: 'world' } }));
-    const echo = await next('echo');
-    expect(echo.data).toEqual({ hello: 'world' });
-  });
-
-  it('pushes server-time without the client asking', async () => {
-    const { next } = await connect();
-    const tick = await next('server-time');
-    expect(typeof tick.data).toBe('string');
-    expect(Number.isNaN(Date.parse(tick.data as string))).toBe(false);
+    const welcome = await next('WELCOME');
+    expect(welcome.seq).toBe(1);
+    expect(welcome.payload.clientId).toEqual(expect.any(String));
+    expect(Number.isNaN(Date.parse(welcome.timestamp))).toBe(false);
   });
 
   it('gives each connection its own id', async () => {
     const a = await connect();
     const b = await connect();
-    const [wa, wb] = await Promise.all([a.next('welcome'), b.next('welcome')]);
-    expect((wa.data as { clientId: string }).clientId).not.toBe(
-      (wb.data as { clientId: string }).clientId,
+    const [wa, wb] = await Promise.all([a.next('WELCOME'), b.next('WELCOME')]);
+    expect(wa.payload.clientId).not.toBe(wb.payload.clientId);
+  });
+
+  it('echoes text back with the same requestId', async () => {
+    const { send, next } = await connect();
+    send({ type: 'ECHO', requestId: 'r-1', payload: { text: 'hello' } });
+    const echo = await next('ECHO');
+    expect(echo.payload).toEqual({ requestId: 'r-1', text: 'hello' });
+  });
+
+  it('pushes SERVER_TIME without the client asking', async () => {
+    const { next } = await connect();
+    const tick = await next('SERVER_TIME');
+    expect(Number.isNaN(Date.parse(tick.payload.serverTime))).toBe(false);
+  });
+
+  it('answers ERROR INVALID_JSON to a non-JSON frame and stays connected', async () => {
+    const { send, next } = await connect();
+    send('this is not json');
+    const error = await next('ERROR');
+    expect(error.payload.code).toBe('INVALID_JSON');
+
+    send({ type: 'ECHO', requestId: 'r-2', payload: { text: 'still here' } });
+    expect((await next('ECHO')).payload.text).toBe('still here');
+  });
+
+  it('answers ERROR UNSUPPORTED_TYPE with the requestId', async () => {
+    const { send, next } = await connect();
+    send({ type: 'BUY_EVERYTHING', requestId: 'r-3', payload: {} });
+    const error = await next('ERROR');
+    expect(error.payload).toMatchObject({ code: 'UNSUPPORTED_TYPE', requestId: 'r-3' });
+  });
+
+  it('answers ERROR INVALID_MESSAGE for a bad payload', async () => {
+    const { send, next } = await connect();
+    send({ type: 'SUBSCRIBE', requestId: 'r-4', payload: { symbols: ['DOGEUSDT'] } });
+    const error = await next('ERROR');
+    expect(error.payload).toMatchObject({ code: 'INVALID_MESSAGE', requestId: 'r-4' });
+  });
+
+  it('streams market events only for subscribed symbols, until unsubscribed', async () => {
+    const { send, next, all } = await connect();
+    send({ type: 'SUBSCRIBE', requestId: 'r-5', payload: { symbols: ['ETHUSDT'] } });
+    const ack = await next('SUBSCRIBED');
+    expect(ack.payload).toEqual({ requestId: 'r-5', subscriptions: ['ETHUSDT'] });
+
+    const price = await next('PRICE_UPDATE');
+    expect(price.payload.symbol).toBe('ETHUSDT');
+    expect(price.payload.price).toMatch(/^\d+\.\d{2}$/);
+    expect((await next('TRADE_CREATED')).payload.symbol).toBe('ETHUSDT');
+
+    send({ type: 'UNSUBSCRIBE', requestId: 'r-6', payload: { symbols: ['ETHUSDT'] } });
+    const unack = await next('UNSUBSCRIBED');
+    expect(unack.payload.subscriptions).toEqual([]);
+
+    // Wait longer than one feed tick: nothing market-related may arrive after the ack.
+    await new Promise((r) => setTimeout(r, STUB_FEED_INTERVAL_MS + 200));
+    const after = all.filter(
+      (e) => e.seq > unack.seq && (e.type === 'PRICE_UPDATE' || e.type === 'TRADE_CREATED'),
     );
+    expect(after).toEqual([]);
+  }, 5000);
+
+  it('numbers frames with seq 1, 2, 3, ... per connection', async () => {
+    const { send, next, all } = await connect();
+    await next('WELCOME');
+    send({ type: 'ECHO', requestId: 'a', payload: { text: '1' } });
+    send({ type: 'ECHO', requestId: 'b', payload: { text: '2' } });
+    await next('ECHO', (e) => e.payload.requestId === 'b');
+    const seqs = all.map((e) => e.seq);
+    expect(seqs).toEqual(seqs.map((_, i) => i + 1));
   });
 });

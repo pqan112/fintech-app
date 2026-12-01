@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ServerEvent } from '@fintech/shared';
 import { WsClient, type ConnectionStatus, type WebSocketConstructor } from './ws-client';
 
 /** Minimal stand-in for the browser WebSocket. Test code plays the "server" side. */
@@ -42,6 +43,13 @@ class FakeWebSocket {
 
 const Fake = FakeWebSocket as unknown as WebSocketConstructor;
 const lastSocket = () => FakeWebSocket.instances.at(-1)!;
+
+const welcome: ServerEvent = {
+  type: 'WELCOME',
+  seq: 1,
+  timestamp: '2026-12-01T10:00:00.000Z',
+  payload: { clientId: 'c1', serverTime: '2026-12-01T10:00:00.000Z' },
+};
 
 describe('WsClient', () => {
   beforeEach(() => {
@@ -90,43 +98,59 @@ describe('WsClient', () => {
   it('throws when sending before the socket is open', () => {
     const client = new WsClient('ws://test/ws', Fake);
     client.connect();
-    expect(() => client.send('echo', 'hi')).toThrow(/connecting/);
+    expect(() => client.send({ type: 'ECHO', requestId: 'r1', payload: { text: 'hi' } })).toThrow(
+      /connecting/,
+    );
   });
 
-  it('serialises outgoing messages as { event, data }', () => {
+  it('serialises a typed command as JSON', () => {
     const client = new WsClient('ws://test/ws', Fake);
     client.connect();
     lastSocket().serverAccepts();
-    client.send('echo', { a: 1 });
-    expect(lastSocket().sent).toEqual(['{"event":"echo","data":{"a":1}}']);
+    client.send({ type: 'SUBSCRIBE', requestId: 'r1', payload: { symbols: ['BTCUSDT'] } });
+    expect(JSON.parse(lastSocket().sent[0]!)).toEqual({
+      type: 'SUBSCRIBE',
+      requestId: 'r1',
+      payload: { symbols: ['BTCUSDT'] },
+    });
   });
 
-  it('delivers parsed messages and ignores malformed frames', () => {
+  it('delivers valid events and routes invalid frames to onInvalidFrame', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const client = new WsClient('ws://test/ws', Fake);
-    const received: unknown[] = [];
-    client.onMessage((m) => received.push(m));
+    const events: ServerEvent[] = [];
+    const invalid: string[] = [];
+    client.onEvent((e) => events.push(e));
+    client.onInvalidFrame((error) => invalid.push(error.code));
     client.connect();
     lastSocket().serverAccepts();
 
-    lastSocket().serverSends('{"event":"welcome","data":{"clientId":"c1"}}');
+    lastSocket().serverSends(JSON.stringify(welcome));
     lastSocket().serverSends('not json');
-    lastSocket().serverSends('{"no":"event"}');
+    lastSocket().serverSends(JSON.stringify({ ...welcome, type: 'MOON' }));
+    // A float price breaks the contract: it must never reach the app.
+    lastSocket().serverSends(
+      JSON.stringify({
+        ...welcome,
+        type: 'PRICE_UPDATE',
+        payload: { symbol: 'BTCUSDT', price: 90000.1, bid: '1', ask: '1' },
+      }),
+    );
 
-    expect(received).toEqual([{ event: 'welcome', data: { clientId: 'c1' } }]);
-    expect(warn).toHaveBeenCalledTimes(2);
+    expect(events).toEqual([welcome]);
+    expect(invalid).toEqual(['INVALID_JSON', 'UNSUPPORTED_TYPE', 'INVALID_MESSAGE']);
     warn.mockRestore();
   });
 
   it('stops notifying after unsubscribe', () => {
     const client = new WsClient('ws://test/ws', Fake);
     const listener = vi.fn();
-    const unsubscribe = client.onMessage(listener);
+    const unsubscribe = client.onEvent(listener);
     client.connect();
     lastSocket().serverAccepts();
 
     unsubscribe();
-    lastSocket().serverSends('{"event":"server-time","data":"x"}');
+    lastSocket().serverSends(JSON.stringify(welcome));
 
     expect(listener).not.toHaveBeenCalled();
   });

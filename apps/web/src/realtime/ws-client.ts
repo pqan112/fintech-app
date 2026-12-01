@@ -1,8 +1,16 @@
+import {
+  parseServerEvent,
+  type ClientCommand,
+  type ProtocolError,
+  type ServerEvent,
+} from '@fintech/shared';
+
 /**
- * Lesson 01: a thin wrapper around the browser's native WebSocket.
+ * Thin wrapper around the browser's native WebSocket.
  *
- * Transport only: it knows about sockets, not about React or market data.
- * No reconnect yet (Lesson 04) and no typed protocol yet (Lesson 02).
+ * Transport + boundary validation only: raw text in, typed ServerEvent out.
+ * It knows nothing about React or what a PRICE_UPDATE means.
+ * No reconnect yet (Lesson 04).
  */
 
 export type ConnectionStatus = 'idle' | 'connecting' | 'open' | 'closed';
@@ -14,14 +22,9 @@ export interface CloseInfo {
   wasClean: boolean;
 }
 
-/** Temporary shape, matching Nest WsAdapter's `{ event, data }`. Replaced in Lesson 02. */
-export interface IncomingMessage {
-  event: string;
-  data: unknown;
-}
-
 type StatusListener = (status: ConnectionStatus, lastClose: CloseInfo | null) => void;
-type MessageListener = (message: IncomingMessage) => void;
+type EventListener = (event: ServerEvent) => void;
+type InvalidFrameListener = (error: ProtocolError, raw: string) => void;
 
 /** Lets tests inject a fake socket class instead of the real one. */
 export type WebSocketConstructor = new (url: string) => WebSocket;
@@ -34,7 +37,8 @@ export class WsClient {
   private status: ConnectionStatus = 'idle';
   private lastClose: CloseInfo | null = null;
   private readonly statusListeners = new Set<StatusListener>();
-  private readonly messageListeners = new Set<MessageListener>();
+  private readonly eventListeners = new Set<EventListener>();
+  private readonly invalidFrameListeners = new Set<InvalidFrameListener>();
 
   constructor(
     private readonly url: string,
@@ -74,12 +78,14 @@ export class WsClient {
     this.socket?.close(code, reason);
   }
 
-  send(event: string, data: unknown): void {
-    if (!this.socket || this.socket.readyState !== READY_STATE_OPEN) {
-      // Fail loudly: silently dropping a message hides bugs.
-      throw new Error(`Cannot send "${event}": socket is ${this.status}`);
-    }
-    this.socket.send(JSON.stringify({ event, data }));
+  /** The only way to send in normal code: the compiler checks the command shape. */
+  send(command: ClientCommand): void {
+    this.sendText(JSON.stringify(command), command.type);
+  }
+
+  /** DEBUG ONLY: sends arbitrary text, to watch the server reject bad frames. */
+  sendRaw(text: string): void {
+    this.sendText(text, 'raw frame');
   }
 
   /** Returns an unsubscribe function. Always call it on cleanup. */
@@ -88,25 +94,43 @@ export class WsClient {
     return () => this.statusListeners.delete(listener);
   }
 
-  onMessage(listener: MessageListener): () => void {
-    this.messageListeners.add(listener);
-    return () => this.messageListeners.delete(listener);
+  /** Receives only frames that passed validation. */
+  onEvent(listener: EventListener): () => void {
+    this.eventListeners.add(listener);
+    return () => this.eventListeners.delete(listener);
+  }
+
+  /** Receives frames the server sent that broke the contract. They never reach onEvent. */
+  onInvalidFrame(listener: InvalidFrameListener): () => void {
+    this.invalidFrameListeners.add(listener);
+    return () => this.invalidFrameListeners.delete(listener);
+  }
+
+  private sendText(text: string, label: string): void {
+    if (!this.socket || this.socket.readyState !== READY_STATE_OPEN) {
+      // Fail loudly: silently dropping a message hides bugs.
+      throw new Error(`Cannot send ${label}: socket is ${this.status}`);
+    }
+    this.socket.send(text);
   }
 
   private handleMessage(raw: unknown): void {
-    if (typeof raw !== 'string') return; // binary frames are not used yet
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      console.warn('[ws] ignoring non-JSON frame', raw);
+    if (typeof raw !== 'string') {
+      this.reject({ code: 'INVALID_MESSAGE', message: 'Binary frames are not supported' }, '');
       return;
     }
-    if (!isIncomingMessage(parsed)) {
-      console.warn('[ws] ignoring frame without "event"', parsed);
+    // Boundary: from here on, the rest of the app only ever sees a typed ServerEvent.
+    const result = parseServerEvent(raw);
+    if (!result.ok) {
+      this.reject(result.error, raw);
       return;
     }
-    for (const listener of this.messageListeners) listener(parsed);
+    for (const listener of this.eventListeners) listener(result.value);
+  }
+
+  private reject(error: ProtocolError, raw: string): void {
+    console.warn('[ws] rejected frame', error, raw);
+    for (const listener of this.invalidFrameListeners) listener(error, raw);
   }
 
   private setStatus(status: ConnectionStatus): void {
@@ -121,12 +145,4 @@ export class WsClient {
     socket.onclose = null;
     if (this.socket === socket) this.socket = null;
   }
-}
-
-function isIncomingMessage(value: unknown): value is IncomingMessage {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as { event?: unknown }).event === 'string'
-  );
 }

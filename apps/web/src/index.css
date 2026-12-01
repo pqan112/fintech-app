@@ -71,3 +71,18 @@ body {
 .log-out {
   color: #f0b90b;
 }
+
+.log-error {
+  color: #f6465d;
+}
+
+.market {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.market th,
+.market td {
+  padding: 2px 12px;
+  text-align: right;
+}

@@ -5,8 +5,8 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Trạng thái hiện tại
 
-- **Lesson đang làm:** —
-- **Lesson tiếp theo:** 02 — Typed WebSocket message protocol + market events
+- **Lesson đang làm:** — (02 xong, chờ commit)
+- **Lesson tiếp theo:** 03 — Mock market-data engine + live price
 - **Chạy app:** `pnpm dev` → web http://localhost:5173, api http://localhost:4000/api, ws ws://localhost:4000/ws
 
 ## Roadmap
@@ -14,8 +14,8 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 | #   | Lesson                                                         | Trạng thái           | Doc                                           | Commit    |
 | --- | -------------------------------------------------------------- | -------------------- | --------------------------------------------- | --------- |
 | 00  | Setup: monorepo, tooling, rules/skills, graphify, memory graph | ✅ done              | —                                             | `707fe88` |
-| 01  | Native WebSocket cơ bản                                        | ✅ done (chờ commit) | [01-websocket-basics](01-websocket-basics.md) | —         |
-| 02  | Typed message protocol + market events                         | ⬜ todo              | 02-message-protocol                           |           |
+| 01  | Native WebSocket cơ bản                                        | ✅ done              | [01-websocket-basics](01-websocket-basics.md) | `3546612` |
+| 02  | Typed message protocol + market events                         | ✅ done (chờ commit) | [02-message-protocol](02-message-protocol.md) | —         |
 | 03  | Mock market-data engine + live price                           | ⬜ todo              | 07-websocket-performance, 02                  |           |
 | 04  | Connection lifecycle + reconnect + backoff + jitter            | ⬜ todo              | 03-reconnection                               |           |
 | 05  | Sequence numbers + gap detection + replay                      | ⬜ todo              | 04-sequence-and-replay                        |           |
@@ -30,6 +30,36 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 | 14  | Production considerations + final review                       | ⬜ todo              | 11-production-considerations                  |           |
 
 ## Nhật ký
+
+### 2026-12-01 — Lesson 02
+
+**Đã làm**
+
+- `packages/shared/src/protocol/`: zod schema cho envelope `{ type, seq, timestamp, payload }`, `ServerEvent` (8 type) và `ClientCommand` (SUBSCRIBE / UNSUBSCRIBE / ECHO), `parseServerEvent` / `parseClientCommand` trả `ParseResult`, `assertNever`.
+- Api: `createWsAdapter` (mọi frame → `RAW_FRAME`), gateway chỉ làm boundary, `CommandHandler`, `ClientConnection` (envelope + seq), `ConnectionRegistry`, `StubMarketFeed` tạm (1 tick/s).
+- Web: `WsClient.onEvent` / `onInvalidFrame` / `send(ClientCommand)`, `useConnection` dùng switch exhaustive, panel có bảng market + 3 nút gửi frame xấu.
+- Test: shared 19, api 10 (9 test WebSocket thật, mọi frame server gửi đều qua parser dùng chung), web 9.
+- Ngoài lesson (user yêu cầu): husky + lint-staged. `pre-commit` chạy prettier cho file đã stage, rồi `graphify update .` (graphify lỗi thì chặn commit).
+
+**Quyết định quan trọng**
+
+- zod 4 (user chọn) thay cho type guard viết tay: type = `z.infer`, một nguồn sự thật.
+- Tự dispatch command: Nest `WsAdapter` giữ transport (maxPayload, backpressure), app giữ protocol (validate, ERROR, switch exhaustive).
+- `seq` theo từng connection, chỉ gán trong `ClientConnection.send`. Lesson 05 xem lại.
+- Event server → client dùng `z.object` (lenient) để giữ tương thích về sau.
+- Pre-commit **không** `git add graphify-out/`, vì thư mục bị git-ignore: `git add` sẽ exit 1 và chặn mọi commit.
+- Husky đặt `core.hooksPath`, nên các hook graphify cũ trong `.git/hooks` (post-commit/checkout/merge/rewrite) không chạy nữa. Graph được cập nhật ở pre-commit.
+
+**Câu hỏi của user trong buổi học**
+
+- Validation dùng gì? → zod (xem "Q: Vì sao dùng zod?" trong doc 02).
+- App fintech lớn route message thế nào? → protocol riêng, validate ở edge, route tường minh (xem "Q: App fintech lớn route message thế nào?" trong doc 02).
+
+**Chưa làm / để sau**
+
+- Mock engine thật + rate control (Lesson 03) thay `StubMarketFeed`.
+- Seq theo stream + replay (Lesson 05). Store thay `useState` (Lesson 07).
+- Graph không tự rebuild khi checkout/merge nữa. Có thể thêm `.husky/post-checkout` / `post-merge` nếu cần.
 
 ### 2026-11-30 — Setup + Lesson 01
 
@@ -58,6 +88,6 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Ôn lại nhanh trước buổi sau
 
-1. Đọc mục "Things I should remember" trong [01-websocket-basics](01-websocket-basics.md).
-2. Làm bài tập 1–3 trong doc 01 (DevTools WS, Disconnect, tắt api để thấy 1006).
-3. Trả lời các câu interview 1–4 mà không nhìn doc.
+1. Đọc mục "Things I should remember" trong [02-message-protocol](02-message-protocol.md).
+2. Làm bài tập 2 và 4 trong doc 02 (3 nút frame xấu; thêm `PING` mà không có `case` rồi đọc lỗi `assertNever`).
+3. Trả lời câu interview 2, 3, 4 của doc 02 mà không nhìn doc.
