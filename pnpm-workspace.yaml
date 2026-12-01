@@ -7,3 +7,6 @@ packages:
 allowBuilds:
   '@swc/core': true
   '@nestjs/core': false
+  # Lesson 06: downloads the Prisma schema engine (used by `prisma migrate`).
+  '@prisma/engines': true
+  prisma: true

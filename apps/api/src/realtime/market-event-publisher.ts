@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import { SYMBOLS, type MarketSymbol } from '@fintech/shared';
+import { SYMBOLS, type MarketSnapshotResponse, type MarketSymbol } from '@fintech/shared';
 import {
   MARKET_DATA_PROVIDER,
   type MarketDataProvider,
@@ -12,7 +12,7 @@ import { MarketStream } from './market-stream.js';
 
 /**
  * Frames kept per symbol for replay. At 1000 msg/s over 3 symbols (~333/s each) that is
- * about 6 s of history: a short drop is replayed, a long one falls back to a snapshot.
+ * about 6 s of history: a short drop is replayed, a long one falls back to a REST snapshot.
  */
 export const REPLAY_BUFFER_SIZE = 2000;
 
@@ -64,6 +64,9 @@ export class MarketEventPublisher implements OnModuleInit, OnModuleDestroy {
   /**
    * Answers RESYNC. Runs synchronously, so no live frame can slip in between the replayed
    * frames and REPLAY_COMPLETE: Node handles one thing at a time.
+   *
+   * Lesson 06: when the frames are gone, the answer is REPLAY_UNAVAILABLE and the client
+   * fetches GET /api/market/snapshot. Lesson 05 sent the snapshot itself over WS.
    */
   resync(connection: ClientConnection, symbol: MarketSymbol, fromSeq: number, requestId: string) {
     const stream = this.stream(symbol);
@@ -73,7 +76,17 @@ export class MarketEventPublisher implements OnModuleInit, OnModuleDestroy {
       connection.send('REPLAY_COMPLETE', { requestId, symbol, fromSeq, toSeq: stream.lastSeq });
       return;
     }
-    connection.send('MARKET_SNAPSHOT', { requestId, symbol, ...stream.snapshot() });
+    connection.send('REPLAY_UNAVAILABLE', {
+      requestId,
+      symbol,
+      oldestSeq: stream.oldestSeq,
+      lastSeq: stream.lastSeq,
+    });
+  }
+
+  /** Lesson 06: backs GET /api/market/snapshot. Synchronous, so quote, book and seq match. */
+  snapshot(symbol: MarketSymbol): MarketSnapshotResponse {
+    return { epoch: this.epoch, symbol, ...this.stream(symbol).snapshot() };
   }
 
   private stream(symbol: MarketSymbol): MarketStream {

@@ -14,6 +14,9 @@ coverage/
 .venv/
 __pycache__/
 
+# generated Prisma client (pnpm --filter @fintech/api db:generate)
+apps/api/src/generated/
+
 # graphify output (rebuilt locally by git hooks)
 graphify-out/
 

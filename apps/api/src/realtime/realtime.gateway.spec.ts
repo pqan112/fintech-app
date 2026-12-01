@@ -2,6 +2,7 @@ import type { AddressInfo } from 'node:net';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import {
+  MarketSnapshotResponseSchema,
   parseServerEvent,
   type ServerEvent,
   type ServerEventOf,
@@ -19,6 +20,8 @@ import { createWsAdapter } from './ws-adapter.js';
 describe('RealtimeGateway', () => {
   let app: INestApplication;
   let url: string;
+  /** Lesson 06: same server, REST side (no 'api' prefix here: main.ts adds it). */
+  let http: string;
   const sockets: WebSocket[] = [];
 
   beforeEach(async () => {
@@ -28,6 +31,7 @@ describe('RealtimeGateway', () => {
     await app.listen(0); // port 0: the OS picks a free port
     const { port } = app.getHttpServer().address() as AddressInfo;
     url = `ws://127.0.0.1:${port}/ws`;
+    http = `http://127.0.0.1:${port}`;
   });
 
   afterEach(async () => {
@@ -281,17 +285,48 @@ describe('RealtimeGateway', () => {
       }
     }, 5000);
 
-    it('RESYNC outside the buffer answers MARKET_SNAPSHOT with the seq it is valid up to', async () => {
+    it('RESYNC outside the buffer answers REPLAY_UNAVAILABLE (Lesson 06: no snapshot over WS)', async () => {
       const { send, next } = await subscribed('ETHUSDT', 5);
       send({
         type: 'RESYNC',
         requestId: 'rs-2',
         payload: { symbol: 'ETHUSDT', fromSeq: 10_000_000 },
       });
-      const snapshot = await next('MARKET_SNAPSHOT');
-      expect(snapshot.payload).toMatchObject({ requestId: 'rs-2', symbol: 'ETHUSDT' });
-      expect(snapshot.payload.seq).toBeGreaterThanOrEqual(5);
-      expect(snapshot.payload.quote?.symbol).toBe('ETHUSDT');
+      const reply = await next('REPLAY_UNAVAILABLE');
+      expect(reply.payload).toMatchObject({ requestId: 'rs-2', symbol: 'ETHUSDT' });
+      expect(reply.payload.lastSeq).toBeGreaterThanOrEqual(5);
+      expect(reply.payload.oldestSeq).toBeLessThanOrEqual(reply.payload.lastSeq);
     }, 5000);
+  });
+
+  describe('Lesson 06: REST market snapshot', () => {
+    it('GET /market/snapshot returns the state, the seq it is valid up to, and the epoch', async () => {
+      const client = await connect();
+      const welcome = await client.next('WELCOME');
+      client.send({ type: 'SET_RATE', requestId: 'fast', payload: { rate: 1000 } });
+      client.send({ type: 'SUBSCRIBE', requestId: 'sub', payload: { symbols: ['SOLUSDT'] } });
+      await client.next('PRICE_UPDATE', (e) => e.payload.symbol === 'SOLUSDT');
+
+      const res = await fetch(`${http}/market/snapshot?symbol=SOLUSDT`);
+      expect(res.status).toBe(200);
+      const snapshot = MarketSnapshotResponseSchema.parse(await res.json());
+      expect(snapshot.epoch).toBe(welcome.payload.epoch);
+      expect(snapshot.symbol).toBe('SOLUSDT');
+      expect(snapshot.quote?.symbol).toBe('SOLUSDT');
+
+      // The snapshot seq is one the WS stream really uses: frames after it continue at seq + 1.
+      const later = await client.next(
+        'PRICE_UPDATE',
+        (e) => e.payload.symbol === 'SOLUSDT' && e.seq > snapshot.seq,
+      );
+      expect(later.seq).toBeGreaterThan(snapshot.seq);
+    }, 5000);
+
+    it('rejects an unknown symbol with 400', async () => {
+      const res = await fetch(`${http}/market/snapshot?symbol=DOGEUSDT`);
+      expect(res.status).toBe(400);
+      const missing = await fetch(`${http}/market/snapshot`);
+      expect(missing.status).toBe(400);
+    });
   });
 });

@@ -36,7 +36,7 @@ export const ClientCommandSchema = z.discriminatedUnion('type', [
   /**
    * Lesson 05: "I am missing frames of market:<symbol> from fromSeq on". The server answers
    * with a replay (frames re-sent + REPLAY_COMPLETE) or, if they are gone from its buffer,
-   * with a MARKET_SNAPSHOT.
+   * with REPLAY_UNAVAILABLE (Lesson 06: the client then fetches a REST snapshot).
    */
   clientCommand(
     'RESYNC',

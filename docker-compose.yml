@@ -1,0 +1,27 @@
+# Lesson 06: local PostgreSQL for the api (Prisma).
+# Dev credentials only. Never reuse them anywhere real.
+#   docker compose up -d      start (data survives restarts in the named volume)
+#   docker compose down -v    stop AND delete all data
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: fintech-postgres
+    environment:
+      POSTGRES_USER: fintech
+      POSTGRES_PASSWORD: fintech
+      POSTGRES_DB: fintech
+    ports:
+      # Host 5433, not 5432: another Postgres on this machine already uses 5432.
+      - '5433:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Runs once, on the very first start (empty volume): creates fintech_test for api tests.
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U fintech -d fintech']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata:

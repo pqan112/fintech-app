@@ -5,9 +5,9 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Trạng thái hiện tại
 
-- **Lesson đang làm:** — (05 xong, chờ commit)
-- **Lesson tiếp theo:** 06 — REST snapshot + WS incremental (Postgres + Prisma)
-- **Chạy app:** `pnpm dev` → web http://localhost:5173, api http://localhost:4000/api, ws ws://localhost:4000/ws
+- **Lesson đang làm:** — (06 xong, chờ commit)
+- **Lesson tiếp theo:** 07 — Zustand + external store + useSyncExternalStore
+- **Chạy app:** `pnpm db:up` (Postgres ở cổng **5433**) → `pnpm dev` → web http://localhost:5173, api http://localhost:4000/api, ws ws://localhost:4000/ws
 
 ## Roadmap
 
@@ -18,8 +18,8 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 | 02  | Typed message protocol + market events                         | ✅ done              | [L02](lessons/lesson-02-message-protocol.md) · [02](fintech/02-message-protocol.md)                                              | `c56ac99` |
 | 03  | Mock market-data engine + live price                           | ✅ done              | [L03](lessons/lesson-03-mock-market-engine.md) · [07](fintech/07-websocket-performance.md), [02](fintech/02-message-protocol.md) | `59d0a11` |
 | 04  | Connection lifecycle + reconnect + backoff + jitter            | ✅ done              | [L04](lessons/lesson-04-reconnect.md) · [03](fintech/03-reconnection.md)                                                         | `0e2392d` |
-| 05  | Sequence numbers + gap detection + replay                      | ✅ done (chờ commit) | [L05](lessons/lesson-05-sequence-replay.md) · [04](fintech/04-sequence-and-replay.md)                                            |           |
-| 06  | REST snapshot + WS incremental (Postgres + Prisma)             | ⬜ todo              | 05-rest-websocket-sync                                                                                                           |           |
+| 05  | Sequence numbers + gap detection + replay                      | ✅ done              | [L05](lessons/lesson-05-sequence-replay.md) · [04](fintech/04-sequence-and-replay.md)                                            | `e3abd55` |
+| 06  | REST snapshot + WS incremental (Postgres + Prisma)             | ✅ done (chờ commit) | [L06](lessons/lesson-06-rest-snapshot.md) · [05](fintech/05-rest-websocket-sync.md)                                              |           |
 | 07  | Zustand + external store + useSyncExternalStore                | ⬜ todo              | 08-react-external-store                                                                                                          |           |
 | 08  | Server-driven UI                                               | ⬜ todo              | 06-dynamic-ui                                                                                                                    |           |
 | 09  | High-frequency: batching/coalescing/throttling                 | ⬜ todo              | 07-websocket-performance                                                                                                         |           |
@@ -30,6 +30,39 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 | 14  | Production considerations + final review                       | ⬜ todo              | 11-production-considerations                                                                                                     |           |
 
 ## Nhật ký
+
+### 2026-12-01 — Lesson 06
+
+**Đã làm**
+
+- Docker Compose Postgres 17 (cổng 5433, DB `fintech` + `fintech_test`). Prisma 7.10.1 với adapter `pg`, model `Order` + `OrderEvent`, migration `init_orders`.
+- Api:
+  - `OrdersService`: ghi tuần tự, transaction, publish sau COMMIT, snapshot REPEATABLE READ;
+  - `OrderSimulator`, `OrderEventPublisher` (stream `orders`), `GET /api/orders`, `GET /api/market/snapshot`;
+  - RESYNC hết buffer trả `REPLAY_UNAVAILABLE`.
+- Web: `StreamSync` có `SYNCING` + REST snapshot; `OrderSync` mới; `OrdersTable`; client REST có validate.
+- Test: shared 25, api 69 (8 test trên Postgres thật), web 64. Smoke: snapshot orders seq 276, rồi WS gửi 277..281 liên tục.
+
+**Quyết định quan trọng**
+
+- Order thật trong DB, tạo bởi simulator (user chọn A).
+- seq của orders = `order_events.seq`, cùng transaction với order (user chọn A). Seq bền qua restart.
+- User yêu cầu dựng Docker và DB sẵn. Test DB skip khi không có `TEST_DATABASE_URL`, báo lỗi khi có URL mà DB tắt.
+- Subscribe trước, fetch sau, buffer ở giữa. Snapshot thay thế, không merge. Chỉ response của request mới nhất được áp.
+- Orders không replay: mỗi WELCOME và mỗi gap đều lấy snapshot. Market vẫn replay trước, snapshot sau.
+- `ORDER_UPDATED` là full-state, có `version`.
+- Xoá `MARKET_SNAPSHOT` qua WS.
+
+**Câu hỏi của user trong buổi học**
+
+- (không có)
+
+**Chưa làm / để sau**
+
+- Endpoint replay cho orders (`/api/orders/events?afterSeq=`): để bài tập trong doc 05.
+- Snapshot orders chỉ lấy 50 dòng mới nhất. Cursor pagination ở Lesson 12.
+- Ghi tuần tự chỉ đúng với một process api.
+- Chưa có transaction/portfolio (Lesson 12+). Vẫn `useState` cho mỗi event (Lesson 07).
 
 ### 2026-12-01 — Lesson 05
 
@@ -176,6 +209,6 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Ôn lại nhanh trước buổi sau
 
-1. Tự vẽ lại luồng 101, 102, 104, 103, 105 qua `StreamSync`: frame nào apply, frame nào giữ, frame nào bỏ ([fintech/04](fintech/04-sequence-and-replay.md), "Core concept").
-2. Làm bài tập 1 và 4 trong doc 04 (RESYNC cho mọi frame; bỏ nhánh epoch rồi restart api).
-3. Trả lời câu interview 2, 4, 5 của doc 04 mà không nhìn doc.
+1. Tự vẽ timeline "WELCOME → GET /api/orders → event 119, 120, 121 → snapshot seq 120": event nào bị bỏ, event nào được áp ([fintech/05](fintech/05-rest-websocket-sync.md), "Core concept").
+2. Đọc `OrdersService.commit` và `snapshot`: giải thích vì sao publish sau COMMIT, vì sao cần REPEATABLE READ, vì sao ghi tuần tự.
+3. Làm bài tập 1 và 2 trong doc 05. Trả lời câu interview 1, 3, 5 mà không nhìn doc.

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   assertNever,
+  isOrderStreamEvent,
   type MarketRate,
   type MarketSymbol,
+  type Order,
   type OrderBookUpdate,
   type PriceUpdate,
   type ServerEvent,
@@ -22,6 +24,9 @@ import {
   NO_FAULTS,
   type FaultStats,
 } from './fault-injector';
+import { fetchMarketSnapshot } from '../api/market';
+import { fetchOrdersSnapshot } from '../api/orders';
+import { OrderSync, type OrderNotice, type OrderSyncStats } from './order-sync';
 import { StreamSync, type SyncNotice, type SyncStats } from './stream-sync';
 import { WsClient } from './ws-client';
 import { wsUrl } from './ws-url';
@@ -69,8 +74,14 @@ function describeNotice(n: SyncNotice): string {
       return `market:${n.symbol} seq ${n.received} already applied (expected ${n.expected}): duplicate ignored`;
     case 'replayed':
       return `market:${n.symbol} REPLAYED ${n.fromSeq}..${n.toSeq}: stream LIVE again`;
+    case 'replay-unavailable':
+      return `market:${n.symbol} REPLAY_UNAVAILABLE (buffer holds ${n.oldestSeq}..${n.lastSeq}) → GET /api/market/snapshot`;
     case 'snapshot':
-      return `market:${n.symbol} buffer too old → SNAPSHOT at seq ${n.seq}: stream LIVE again`;
+      return `market:${n.symbol} REST snapshot (${n.reason}) at seq ${n.seq}: dropped ${n.dropped} held frames ≤ ${n.seq}, applied ${n.applied} → LIVE`;
+    case 'snapshot-failed':
+      return `market:${n.symbol} snapshot request failed (${n.error}), retry in ${n.retryInMs} ms`;
+    case 'snapshot-ignored':
+      return `market:${n.symbol} snapshot from another server epoch ignored`;
     case 'epoch-changed':
       return 'server epoch changed (restart): every stream seq reset';
     case 'pending-overflow':
@@ -80,10 +91,27 @@ function describeNotice(n: SyncNotice): string {
   }
 }
 
+function describeOrderNotice(n: OrderNotice): string {
+  switch (n.kind) {
+    case 'snapshot':
+      return `orders REST snapshot at seq ${n.seq} (${n.orders} orders): dropped ${n.dropped} buffered events ≤ ${n.seq}, applied ${n.applied} → LIVE`;
+    case 'gap':
+      return `orders Expected ${n.expected}, Received ${n.received}, GAP DETECTED → new REST snapshot`;
+    case 'duplicate':
+      return `orders seq ${n.seq} already applied: duplicate ignored`;
+    case 'snapshot-failed':
+      return `orders snapshot request failed (${n.error}), retry in ${n.retryInMs} ms`;
+    default:
+      return assertNever(n);
+  }
+}
+
 /**
  * Bridges WsClient (plain TS) to React.
  *
- *   WsClient → ConnectionManager → FaultInjector (debug) → StreamSync (seq, Lesson 05) → this hook
+ *   WsClient → ConnectionManager → FaultInjector (debug) ─┬─ StreamSync (market, Lesson 05/06) → this hook
+ *                                                         └─ OrderSync (orders, Lesson 06) ─────→ this hook
+ *   REST snapshots (Lesson 06) are fetched by StreamSync / OrderSync themselves.
  *
  * Still useState per message, ON PURPOSE. At 1 or 10 msg/s it is fine; at 500-1000 msg/s
  * (Lesson 03 rate selector) you can watch it struggle. That pain is the motivation for
@@ -100,6 +128,8 @@ export function useConnection() {
   /** Last seq of the per-connection "control" stream. Market streams are in `sync`. */
   const [lastControlSeq, setLastControlSeq] = useState<number | null>(null);
   const [sync, setSync] = useState<SyncStats | null>(null);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [orderStats, setOrderStats] = useState<OrderSyncStats | null>(null);
   const [faultStats, setFaultStats] = useState<FaultStats>({ dropped: 0, delayed: 0 });
   const [faults, setFaults] = useState<FaultToggles>({ drop: false, delay: false });
   const faultsRef = useRef<FaultInjector | null>(null);
@@ -120,8 +150,13 @@ export function useConnection() {
     const manager = new ConnectionManager(new WsClient(wsUrl()));
     managerRef.current = manager;
     // Lesson 05 pipeline. StreamSync sends RESYNC through the manager (requestId included).
-    const streamSync = new StreamSync((command) => manager.send(command));
-    const injector = new FaultInjector((event) => streamSync.handle(event));
+    const streamSync = new StreamSync((command) => manager.send(command), fetchMarketSnapshot);
+    // Lesson 06: orders = REST snapshot + ORDER_UPDATED events.
+    const orderSync = new OrderSync(fetchOrdersSnapshot);
+    const injector = new FaultInjector((event) => {
+      if (isOrderStreamEvent(event)) orderSync.handle(event);
+      else streamSync.handle(event);
+    });
     faultsRef.current = injector;
 
     let previous: ConnectionState = manager.getSnapshot().state;
@@ -140,6 +175,7 @@ export function useConnection() {
         setSubscriptions([]);
         // Held frames and RESYNC requests died with the socket. lastSeq is kept on purpose.
         streamSync.connectionLost();
+        orderSync.connectionLost();
       }
       append(
         'system',
@@ -155,6 +191,7 @@ export function useConnection() {
     }, 1000);
     const statsTimer = setInterval(() => {
       setSync(streamSync.getStats());
+      setOrderStats(orderSync.getStats());
       setFaultStats(injector.getStats());
     }, STATS_INTERVAL_MS);
 
@@ -166,7 +203,28 @@ export function useConnection() {
     });
 
     const offNotice = streamSync.onNotice((notice) =>
-      append(notice.kind === 'duplicate' ? 'system' : 'error', describeNotice(notice)),
+      append(
+        notice.kind === 'duplicate' || notice.kind === 'snapshot' ? 'system' : 'error',
+        describeNotice(notice),
+      ),
+    );
+    const offOrderNotice = orderSync.onNotice((notice) =>
+      append(
+        notice.kind === 'duplicate' || notice.kind === 'snapshot' ? 'system' : 'error',
+        describeOrderNotice(notice),
+      ),
+    );
+    const offOrders = orderSync.onChange(setOrders);
+    // Lesson 06: a REST snapshot REPLACES the symbol's quote and book (no merge).
+    const offSnapshot = streamSync.onSnapshot(({ symbol, quote, book }) =>
+      setMarket((prev) => ({
+        ...prev,
+        [symbol]: {
+          ...prev[symbol],
+          ...(quote ? { quote } : {}),
+          ...(book ? { book } : {}),
+        },
+      })),
     );
 
     // App side: only frames StreamSync let through (in order, no duplicates).
@@ -176,6 +234,9 @@ export function useConnection() {
       switch (event.type) {
         case 'WELCOME':
           setClientId(event.payload.clientId);
+          // Lesson 06: the orders stream flows from now on, so a snapshot fetched now
+          // cannot miss a change: anything after it arrives as ORDER_UPDATED.
+          orderSync.start();
           append('in', `#${event.seq} WELCOME ${event.payload.clientId}`);
           break;
         case 'SERVER_TIME':
@@ -218,19 +279,12 @@ export function useConnection() {
             `#${event.seq} SIMULATOR_STATUS rate=${event.payload.rate}${event.payload.requestId ? ` (${event.payload.requestId})` : ''}`,
           );
           break;
-        case 'MARKET_SNAPSHOT': {
-          // Replace, do not merge: the snapshot IS the state up to snapshot.seq.
-          const { symbol, quote, book } = event.payload;
-          setMarket((prev) => ({
-            ...prev,
-            [symbol]: {
-              ...prev[symbol],
-              ...(quote ? { quote } : {}),
-              ...(book ? { book } : {}),
-            },
-          }));
+        case 'REPLAY_UNAVAILABLE':
+          // Logged by StreamSync's notice; it fetches the REST snapshot itself.
           break;
-        }
+        case 'ORDER_UPDATED':
+          // Never reaches this listener: routed to OrderSync before StreamSync.
+          break;
         case 'REPLAY_COMPLETE':
           // Logged by StreamSync's notice (it knows whether the reply was current).
           break;
@@ -264,7 +318,12 @@ export function useConnection() {
       offState();
       offRaw();
       offNotice();
+      offOrderNotice();
+      offOrders();
+      offSnapshot();
       offEvent();
+      streamSync.dispose();
+      orderSync.dispose();
       injector.dispose();
       faultsRef.current = null;
       offInvalid();
@@ -356,6 +415,8 @@ export function useConnection() {
     invalid,
     lastControlSeq,
     sync,
+    orders,
+    orderStats,
     faults,
     faultStats,
     subscriptions,

@@ -1,0 +1,64 @@
+// Lesson 06: first persistent data. Market data stays in memory (it changes 1000x/s and
+// losing it is harmless); orders are records a user must never lose, so they live here.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum OrderSide {
+  BUY
+  SELL
+}
+
+enum OrderStatus {
+  NEW
+  PARTIALLY_FILLED
+  FILLED
+  CANCELED
+}
+
+/// Current state of each order (one row per order, updated in place).
+model Order {
+  id             String      @id @default(uuid()) @db.Uuid
+  symbol         String
+  side           OrderSide
+  /// NUMERIC(20, 8): exact decimal in the database, Prisma.Decimal in TS, string on the wire.
+  price          Decimal     @db.Decimal(20, 8)
+  quantity       Decimal     @db.Decimal(20, 8)
+  filledQuantity Decimal     @default(0) @map("filled_quantity") @db.Decimal(20, 8)
+  status         OrderStatus @default(NEW)
+  /// +1 on every change. The client keeps the highest version it has seen.
+  version        Int         @default(1)
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  events         OrderEvent[]
+
+  /// Snapshot sorts newest first by (createdAt, id): id breaks ties between equal timestamps.
+  @@index([createdAt, id])
+  @@index([status])
+  @@map("orders")
+}
+
+/// Append-only log: one row per change, written in the SAME transaction as the Order update.
+/// seq is the "orders" stream seq the client sees on the WebSocket.
+model OrderEvent {
+  /// BIGSERIAL: Postgres hands out 1, 2, 3... and never reuses a number. A rolled-back
+  /// transaction burns its number, so the client may see a hole: it then refetches the snapshot.
+  seq       BigInt   @id @default(autoincrement())
+  orderId   String   @map("order_id") @db.Uuid
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  type      String
+  /// The full order after the change, exactly what was published (useful for replay later).
+  payload   Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([orderId])
+  @@map("order_events")
+}

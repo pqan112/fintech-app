@@ -25,9 +25,18 @@
 {"type":"entity","name":"Decision-Replay-Buffer-2000","entityType":"Decision","observations":["REPLAY_BUFFER_SIZE 2000 frames per symbol ≈ 6 s at 1000 msg/s. Short drops replay, long ones fall back to snapshot"]}
 {"type":"entity","name":"Decision-No-Partial-Replay","entityType":"Decision","observations":["MarketStream.replayFrom returns null (→ snapshot) when frames were overwritten or fromSeq is from another epoch. Why: a partial replay makes the client believe it is complete"]}
 {"type":"entity","name":"Decision-Client-Fault-Injection","entityType":"Decision","observations":["Drop/Delay Messages are a client-side FaultInjector touching only market frames. Why: no debug code on the server; control frames keep heartbeat and recovery working"]}
-{"type":"entity","name":"Decision-WS-Snapshot-Temporary","entityType":"Decision","observations":["MARKET_SNAPSHOT over WS is temporary; Lesson 06 moves the snapshot to REST GET /market/snapshot"]}
+{"type":"entity","name":"Decision-WS-Snapshot-Temporary","entityType":"Decision","observations":["MARKET_SNAPSHOT over WS is temporary; Lesson 06 moves the snapshot to REST GET /market/snapshot","Resolved in Lesson 06: MARKET_SNAPSHOT removed, REPLAY_UNAVAILABLE + GET /api/market/snapshot"]}
 {"type":"entity","name":"Pitfall-Seq-Reset-On-Restart","entityType":"Pitfall","observations":["Server restart resets seq to 1; a client remembering last seq 5000 drops everything as duplicates silently. Fixed by WELCOME.epoch: new epoch → StreamSync resets trackers"]}
 {"type":"entity","name":"Pitfall-Stale-Snapshot","entityType":"Pitfall","observations":["A late snapshot from an earlier RESYNC can roll the view back. StreamSync applies MARKET_SNAPSHOT only if requestId matches the RESYNC in flight"]}
+{"type":"entity","name":"Lesson-06","entityType":"Lesson","observations":["REST snapshot + WS incremental; Postgres (docker, host port 5433) + Prisma 7.10.1 with pg adapter first appear","GET /api/market/snapshot (RAM, epoch, seq) and GET /api/orders (Postgres, seq); RESYNC outside buffer now answers REPLAY_UNAVAILABLE (MARKET_SNAPSHOT over WS removed)","Web: StreamSync SYNCING state + REST snapshot; new OrderSync (buffer until snapshot, drop <= seq, gap = refetch)","Tests: shared 25, api 69 (8 against real Postgres fintech_test), web 64"]}
+{"type":"entity","name":"Decision-Orders-Seq-In-Postgres","entityType":"Decision","observations":["orders stream seq = order_events.seq (BIGSERIAL) written in the same transaction as the order. Why: seq survives restart and matches the data exactly (user chose A)"]}
+{"type":"entity","name":"Decision-Snapshot-Repeatable-Read","entityType":"Decision","observations":["OrdersService.snapshot reads orders + max(seq) in one REPEATABLE READ transaction. Why: READ COMMITTED gives each SELECT its own moment, so seq and list could disagree"]}
+{"type":"entity","name":"Decision-Publish-After-Commit-Serialised","entityType":"Decision","observations":["Order writes are serialised in-process and published only after COMMIT. Why: no event for a rolled-back change; seq order = commit order = publish order (single api instance only)"]}
+{"type":"entity","name":"Decision-Subscribe-Then-Fetch","entityType":"Decision","observations":["Client subscribes / waits for WELCOME first, then fetches REST snapshot, buffering frames; applies only seq > snapshot.seq. Why: fetch-then-subscribe loses events in between silently"]}
+{"type":"entity","name":"Decision-Orders-No-Replay","entityType":"Decision","observations":["Orders stream has no replay buffer: every new socket (WELCOME) and every gap refetches GET /api/orders. Why: snapshot small and exact; replay endpoint left as exercise"]}
+{"type":"entity","name":"Pitfall-BigSerial-Holes","entityType":"Pitfall","observations":["Postgres sequences burn numbers on rollback, so orders seq can have holes. Client treats it as a gap and refetches the snapshot: correct, costs one request"]}
+{"type":"entity","name":"Pitfall-Backoff-Reset-On-Retry","entityType":"Pitfall","observations":["Resetting fetchAttempt inside cancelFetch made snapshot retry backoff never grow (each retry calls cancelFetch). Reset only on success / connection lost"]}
+{"type":"entity","name":"Pitfall-Port-5432-Taken","entityType":"Pitfall","observations":["Host port 5432 is used by another project container (postgres_server) on this machine; fintech Postgres uses 5433"]}
 {"type":"relation","from":"Lesson-02","to":"Lesson-01","relationType":"builds on"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Zod-Validation","relationType":"implements"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Own-Protocol-Dispatch","relationType":"implements"}
@@ -58,3 +67,13 @@
 {"type":"relation","from":"Lesson-05","to":"Pitfall-Seq-Reset-On-Restart","relationType":"prevents"}
 {"type":"relation","from":"Lesson-05","to":"Pitfall-Stale-Snapshot","relationType":"prevents"}
 {"type":"relation","from":"Decision-Per-Stream-Seq","to":"Decision-Per-Connection-Seq","relationType":"supersedes"}
+{"type":"relation","from":"Lesson-06","to":"Lesson-05","relationType":"builds on"}
+{"type":"relation","from":"Lesson-06","to":"Decision-Orders-Seq-In-Postgres","relationType":"implements"}
+{"type":"relation","from":"Lesson-06","to":"Decision-Snapshot-Repeatable-Read","relationType":"implements"}
+{"type":"relation","from":"Lesson-06","to":"Decision-Publish-After-Commit-Serialised","relationType":"implements"}
+{"type":"relation","from":"Lesson-06","to":"Decision-Subscribe-Then-Fetch","relationType":"implements"}
+{"type":"relation","from":"Lesson-06","to":"Decision-Orders-No-Replay","relationType":"implements"}
+{"type":"relation","from":"Lesson-06","to":"Decision-WS-Snapshot-Temporary","relationType":"resolves"}
+{"type":"relation","from":"Lesson-06","to":"Pitfall-BigSerial-Holes","relationType":"handles"}
+{"type":"relation","from":"Lesson-06","to":"Pitfall-Backoff-Reset-On-Retry","relationType":"handles"}
+{"type":"relation","from":"Lesson-06","to":"Pitfall-Port-5432-Taken","relationType":"handles"}

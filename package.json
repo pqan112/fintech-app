@@ -14,7 +14,10 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "prepare": "husky"
+    "prepare": "husky",
+    "db:up": "docker compose up -d --wait",
+    "db:migrate": "pnpm --filter @fintech/api db:migrate",
+    "db:deploy": "pnpm --filter @fintech/api db:deploy"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

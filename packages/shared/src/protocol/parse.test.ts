@@ -2,6 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { parseClientCommand, parseServerEvent } from './parse.js';
 
 const frame = (value: unknown) => JSON.stringify(value);
+const ORDER = {
+  id: '6f1c2b8e-0000-4000-8000-000000000001',
+  symbol: 'BTCUSDT',
+  side: 'BUY',
+  price: '90000.5',
+  quantity: '0.25',
+  filledQuantity: '0.1',
+  status: 'PARTIALLY_FILLED',
+  version: 2,
+  createdAt: '2026-12-01T10:00:00.000Z',
+  updatedAt: '2026-12-01T10:00:01.000Z',
+};
 const MARKET_TYPES = ['PRICE_UPDATE', 'TRADE_CREATED', 'ORDER_BOOK_UPDATE'];
 /** Market data goes on its symbol's stream, everything else on "control" (Lesson 05). */
 const envelope = (type: string, payload: unknown) => ({
@@ -62,20 +74,13 @@ describe('parseServerEvent', () => {
       envelope('PONG', { requestId: 'r5' }),
       envelope('REPLAY_COMPLETE', { requestId: 'r6', symbol: 'BTCUSDT', fromSeq: 5, toSeq: 9 }),
       envelope('REPLAY_COMPLETE', { requestId: 'r7', symbol: 'BTCUSDT', fromSeq: 1, toSeq: 0 }),
-      envelope('MARKET_SNAPSHOT', {
+      envelope('REPLAY_UNAVAILABLE', {
         requestId: 'r8',
         symbol: 'SOLUSDT',
-        seq: 42,
-        quote: { symbol: 'SOLUSDT', price: '150.01', bid: '150.00', ask: '150.02' },
-        book: { symbol: 'SOLUSDT', bids: [], asks: [] },
+        oldestSeq: 1001,
+        lastSeq: 3000,
       }),
-      envelope('MARKET_SNAPSHOT', {
-        requestId: 'r9',
-        symbol: 'SOLUSDT',
-        seq: 0,
-        quote: null,
-        book: null,
-      }),
+      { ...envelope('ORDER_UPDATED', ORDER), stream: 'orders' },
     ];
     for (const sample of samples) expect(parseServerEvent(frame(sample)).ok).toBe(true);
   });
@@ -94,6 +99,8 @@ describe('parseServerEvent', () => {
     const noStream: Partial<typeof pong> = { ...pong };
     delete noStream.stream;
     expect(parseServerEvent(frame(noStream)).ok).toBe(false);
+    // Lesson 06: an order change must be on "orders", nowhere else.
+    expect(parseServerEvent(frame(envelope('ORDER_UPDATED', ORDER))).ok).toBe(false);
   });
 
   it('rejects a price sent as a JSON number (float)', () => {

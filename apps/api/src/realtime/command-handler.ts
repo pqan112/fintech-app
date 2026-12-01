@@ -56,7 +56,7 @@ export class CommandHandler {
         connection.terminate();
         return;
       case 'RESYNC':
-        // Lesson 05: replay from the buffer if possible, otherwise a snapshot.
+        // Lesson 05: replay from the buffer if possible. Lesson 06: otherwise REPLAY_UNAVAILABLE.
         this.publisher.resync(
           connection,
           command.payload.symbol,

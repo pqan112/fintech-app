@@ -10,14 +10,20 @@ import { MarketSymbolSchema } from './primitives.js';
  *   "market:BTCUSDT"   per symbol, GLOBAL (same numbers for every client), kept in a server
  *                      ring buffer, so a client can ask "send me again from seq 103".
  *
- * Two streams, two counters: comparing a control seq with a market seq means nothing.
+ *   "orders"           Lesson 06. ONE stream for all orders. Its seq is OrderEvent.seq, a
+ *                      Postgres sequence written in the same transaction as the order change,
+ *                      so it survives a server restart. No replay buffer: a gap = new REST snapshot.
+ *
+ * Different streams, different counters: comparing a control seq with a market seq means nothing.
  */
 export const ControlStreamSchema = z.literal('control');
 export const MarketStreamSchema = z.templateLiteral(['market:', MarketSymbolSchema]);
+export const OrdersStreamSchema = z.literal('orders');
 
 export type ControlStream = z.infer<typeof ControlStreamSchema>;
 export type MarketStream = z.infer<typeof MarketStreamSchema>;
-export type StreamId = ControlStream | MarketStream;
+export type OrdersStream = z.infer<typeof OrdersStreamSchema>;
+export type StreamId = ControlStream | MarketStream | OrdersStream;
 
 export function marketStream(symbol: MarketSymbol): MarketStream {
   return `market:${symbol}`;

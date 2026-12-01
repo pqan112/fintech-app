@@ -7,7 +7,8 @@ import {
   RequestIdSchema,
   TradeSideSchema,
 } from './primitives.js';
-import { ControlStreamSchema, MarketStreamSchema } from './streams.js';
+import { OrderSchema } from './order.js';
+import { ControlStreamSchema, MarketStreamSchema, OrdersStreamSchema } from './streams.js';
 
 /**
  * Server → client events. Every frame has the same envelope:
@@ -16,7 +17,8 @@ import { ControlStreamSchema, MarketStreamSchema } from './streams.js';
  *
  * - type:      discriminant. After `switch (event.type)` TypeScript knows the payload shape.
  * - stream:    Lesson 05. Which sequence this frame belongs to (see streams.ts). Fixed per type:
- *              market data is always on "market:<SYMBOL>", everything else on "control".
+ *              market data is always on "market:<SYMBOL>", orders on "orders" (Lesson 06),
+ *              everything else on "control".
  * - seq:       starts at 1, +1 per frame IN ITS STREAM. A jump means frames were lost (gap).
  * - timestamp: when the server created the event (ISO-8601 UTC).
  *
@@ -45,6 +47,10 @@ const controlEvent = <const T extends string, P extends z.ZodType>(type: T, payl
 const marketEvent = <const T extends string, P extends z.ZodType>(type: T, payload: P) =>
   serverEvent(type, MarketStreamSchema, payload);
 
+/** Lesson 06: order changes. seq = OrderEvent.seq from Postgres. */
+const ordersEvent = <const T extends string, P extends z.ZodType>(type: T, payload: P) =>
+  serverEvent(type, OrdersStreamSchema, payload);
+
 export const ErrorCodeSchema = z.enum(['INVALID_JSON', 'INVALID_MESSAGE', 'UNSUPPORTED_TYPE']);
 
 /** Also the result type of a failed parse, so a parse failure maps 1:1 onto an ERROR event. */
@@ -67,14 +73,14 @@ const OrderBookLevelSchema = z.object({
   quantity: DecimalStringSchema,
 });
 
-const PriceUpdatePayloadSchema = z.object({
+export const PriceUpdatePayloadSchema = z.object({
   symbol: MarketSymbolSchema,
   price: DecimalStringSchema,
   bid: DecimalStringSchema,
   ask: DecimalStringSchema,
 });
 
-const OrderBookPayloadSchema = z.object({
+export const OrderBookPayloadSchema = z.object({
   symbol: MarketSymbolSchema,
   /**
    * Full top-of-book SNAPSHOT (not a diff): bids best (highest) first, asks best (lowest)
@@ -85,7 +91,7 @@ const OrderBookPayloadSchema = z.object({
 });
 
 /** A seq value that may be 0: "nothing published on this stream yet". */
-const SeqCursorSchema = z.number().int().nonnegative();
+export const SeqCursorSchema = z.number().int().nonnegative();
 
 export const ServerEventSchema = z.discriminatedUnion('type', [
   controlEvent(
@@ -131,21 +137,26 @@ export const ServerEventSchema = z.discriminatedUnion('type', [
     }),
   ),
   /**
-   * Lesson 05: reply to RESYNC when the missed frames are gone from the buffer (or the
-   * client's seq is from another epoch). The latest state of the stream, valid up to `seq`:
-   * the client throws its view away, applies this, and continues from seq + 1.
-   * Trades are a history, not a state: the trades in between are lost (Lesson 12 = REST).
+   * Lesson 06 (replaces Lesson 05's MARKET_SNAPSHOT over WS): reply to RESYNC when the missed
+   * frames are gone from the buffer (or the client's seq is from another epoch).
+   * "I cannot replay. Fetch GET /api/market/snapshot and continue from its seq."
+   * The WebSocket stays the channel for CHANGES; the full state comes from REST.
    */
   controlEvent(
-    'MARKET_SNAPSHOT',
+    'REPLAY_UNAVAILABLE',
     z.object({
       requestId: RequestIdSchema,
       symbol: MarketSymbolSchema,
-      seq: SeqCursorSchema,
-      quote: PriceUpdatePayloadSchema.nullable(),
-      book: OrderBookPayloadSchema.nullable(),
+      /** What the buffer still holds, for the debug log: oldestSeq..lastSeq. */
+      oldestSeq: SeqCursorSchema,
+      lastSeq: SeqCursorSchema,
     }),
   ),
+  /**
+   * Lesson 06: an order changed. The payload is the WHOLE order after the change, so
+   * applying it is "replace the row by id": idempotent.
+   */
+  ordersEvent('ORDER_UPDATED', OrderSchema),
   controlEvent(
     'SIMULATOR_STATUS',
     z.object({
@@ -173,16 +184,22 @@ export type TradeCreated = ServerEventPayload<'TRADE_CREATED'>;
 export type OrderBookUpdate = ServerEventPayload<'ORDER_BOOK_UPDATE'>;
 export type OrderBookLevel = z.infer<typeof OrderBookLevelSchema>;
 export type SimulatorStatus = ServerEventPayload<'SIMULATOR_STATUS'>;
-export type MarketSnapshot = ServerEventPayload<'MARKET_SNAPSHOT'>;
+export type ReplayUnavailable = ServerEventPayload<'REPLAY_UNAVAILABLE'>;
 
 /** Lesson 05: the events that carry a market stream seq (replayable). */
 export type MarketStreamEvent = Extract<ServerEvent, { stream: `market:${string}` }>;
+/** Lesson 06: order changes, seq from Postgres. */
+export type OrderStreamEvent = Extract<ServerEvent, { stream: 'orders' }>;
 /** Everything else: per-connection seq on the "control" stream. */
-export type ControlEvent = Exclude<ServerEvent, MarketStreamEvent>;
+export type ControlEvent = Exclude<ServerEvent, MarketStreamEvent | OrderStreamEvent>;
 export type ControlEventType = ControlEvent['type'];
 
 export function isMarketStreamEvent(event: ServerEvent): event is MarketStreamEvent {
-  return event.stream !== 'control';
+  return event.stream.startsWith('market:');
+}
+
+export function isOrderStreamEvent(event: ServerEvent): event is OrderStreamEvent {
+  return event.stream === 'orders';
 }
 
 export const SERVER_EVENT_TYPES: readonly ServerEventType[] = ServerEventSchema.options.map(

@@ -6,7 +6,15 @@ import reactRefresh from 'eslint-plugin-react-refresh';
 import globals from 'globals';
 
 export default defineConfig(
-  { ignores: ['**/dist/**', '**/coverage/**', '.venv/**', 'graphify-out/**'] },
+  {
+    ignores: [
+      '**/dist/**',
+      '**/coverage/**',
+      '.venv/**',
+      'graphify-out/**',
+      'apps/api/src/generated/**',
+    ],
+  },
   js.configs.recommended,
   tseslint.configs.recommended,
   {

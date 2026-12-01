@@ -1,6 +1,6 @@
 # Sequence numbers, gap detection, replay
 
-> Lesson 05 viết toàn bộ doc này. Lesson 06 sẽ thêm REST snapshot (thay cho `MARKET_SNAPSHOT` qua WebSocket).
+> Lesson 05 viết toàn bộ doc này. **Lesson 06:** `MARKET_SNAPSHOT` qua WebSocket đã bị xoá. Khi replay không được, server trả `REPLAY_UNAVAILABLE` và client lấy snapshot qua REST, xem [05-rest-websocket-sync](05-rest-websocket-sync.md). Các đoạn bên dưới nhắc `MARKET_SNAPSHOT` mô tả trạng thái của Lesson 05.
 
 ## Thuật ngữ (đọc trước)
 
