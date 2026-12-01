@@ -192,6 +192,24 @@ describe('RealtimeGateway', () => {
     expect(after).toEqual([]);
   }, 5000);
 
+  it('answers PING with PONG carrying the same requestId', async () => {
+    const { send, next } = await connect();
+    send({ type: 'PING', requestId: 'hb-1', payload: {} });
+    expect((await next('PONG')).payload).toEqual({ requestId: 'hb-1' });
+  });
+
+  it('DEBUG_DROP_CONNECTION kills the socket without a close frame (code 1006)', async () => {
+    const { socket, send, next } = await connect();
+    await next('WELCOME');
+    const closed = new Promise<CloseEvent>((resolve) =>
+      socket.addEventListener('close', resolve, { once: true }),
+    );
+    send({ type: 'DEBUG_DROP_CONNECTION', requestId: 'drop-1', payload: {} });
+    const ev = await closed;
+    expect(ev.code).toBe(1006);
+    expect(ev.wasClean).toBe(false);
+  });
+
   it('numbers frames with seq 1, 2, 3, ... per connection', async () => {
     const { send, next, all } = await connect();
     await next('WELCOME');

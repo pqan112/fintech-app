@@ -27,6 +27,8 @@ Each topic doc uses this template:
 ```md
 # <Topic>
 
+## Thuật ngữ (đọc trước)
+
 ## What I learned
 
 ## Why this matters in Fintech
@@ -50,6 +52,7 @@ Each topic doc uses this template:
 ## Exercises
 ```
 
+- `Thuật ngữ (đọc trước)`: every jargon term the doc uses (networking, TypeScript, Nest/React, trading, maths), each explained in 1–2 plain Vietnamese sentences, with an everyday analogy or a concrete example where it helps. Assume the reader does not know the term yet. A term already explained in an earlier topic doc gets a link to that doc, not a repeat. When one word has two meanings (e.g. price tick vs timer tick), say so explicitly.
 - When a lesson extends an existing topic doc, mark which lesson added which part.
 - Questions the user asks during a lesson are answered in the relevant topic doc, as `### Q: ... (câu hỏi của bạn trong buổi học)`. Only questions about the lesson's knowledge (concepts, code, trade-offs). Questions about the repo, tooling, docs layout or workflow do not go in docs.
 

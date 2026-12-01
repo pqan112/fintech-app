@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   assertNever,
-  type ClientCommand,
   type MarketRate,
   type MarketSymbol,
   type OrderBookUpdate,
@@ -9,7 +8,14 @@ import {
   type ServerEvent,
   type TradeCreated,
 } from '@fintech/shared';
-import { WsClient, type CloseInfo, type ConnectionStatus } from './ws-client';
+import {
+  ConnectionManager,
+  INITIAL_SNAPSHOT,
+  type CommandInput,
+  type ConnectionSnapshot,
+  type ConnectionState,
+} from './connection-manager';
+import { WsClient } from './ws-client';
 import { wsUrl } from './ws-url';
 
 export interface LogEntry {
@@ -39,13 +45,6 @@ const BAD_FRAMES: Record<BadFrameKind, string> = {
 
 const MAX_LOG = 20;
 
-/** Command without requestId: the hook fills it in. */
-type CommandInput = ClientCommand extends infer C
-  ? C extends ClientCommand
-    ? Omit<C, 'requestId'>
-    : never
-  : never;
-
 /**
  * Bridges WsClient (plain TS) to React.
  *
@@ -54,11 +53,9 @@ type CommandInput = ClientCommand extends infer C
  * Lesson 07 (external store) and Lesson 09 (batching / coalescing).
  */
 export function useConnection() {
-  const clientRef = useRef<WsClient | null>(null);
+  const managerRef = useRef<ConnectionManager | null>(null);
   const nextLogId = useRef(0);
-  const nextRequestId = useRef(0);
-  const [status, setStatus] = useState<ConnectionStatus>('idle');
-  const [lastClose, setLastClose] = useState<CloseInfo | null>(null);
+  const [connection, setConnection] = useState<ConnectionSnapshot>(INITIAL_SNAPSHOT);
   const [clientId, setClientId] = useState<string | null>(null);
   const [serverTime, setServerTime] = useState<string | null>(null);
   const [received, setReceived] = useState(0);
@@ -78,18 +75,28 @@ export function useConnection() {
   }, []);
 
   useEffect(() => {
-    const client = new WsClient(wsUrl());
-    clientRef.current = client;
+    const manager = new ConnectionManager(new WsClient(wsUrl()));
+    managerRef.current = manager;
 
-    const offStatus = client.onStatus((next, close) => {
-      setStatus(next);
-      setLastClose(close);
-      if (next === 'closed') setSubscriptions([]); // server-side subscriptions died with the socket
-      if (next === 'closed' && close) {
-        append('system', `closed code=${close.code} clean=${close.wasClean} ${close.reason}`);
-      } else {
-        append('system', next);
+    let previous: ConnectionState = manager.getSnapshot().state;
+    let previousClose = manager.getSnapshot().lastClose;
+    const offState = manager.subscribe((snap) => {
+      setConnection(snap);
+      if (snap.lastClose && snap.lastClose !== previousClose) {
+        const c = snap.lastClose;
+        append('system', `socket closed code=${c.code} clean=${c.wasClean} ${c.reason}`);
       }
+      previousClose = snap.lastClose;
+      if (snap.state === previous) return;
+      previous = snap.state;
+      // Server-side subscriptions die with the socket. RESYNCING asks for them again.
+      if (snap.state === 'RECONNECTING' || snap.state === 'DISCONNECTED') setSubscriptions([]);
+      append(
+        'system',
+        snap.state === 'RECONNECTING' && snap.nextRetryInMs !== null
+          ? `RECONNECTING attempt ${snap.attempt}, retry in ${snap.nextRetryInMs} ms`
+          : snap.state,
+      );
     });
 
     const rateMeter = setInterval(() => {
@@ -97,7 +104,7 @@ export function useConnection() {
       framesThisSecond.current = 0;
     }, 1000);
 
-    const offEvent = client.onEvent((event: ServerEvent) => {
+    const offEvent = manager.onEvent((event: ServerEvent) => {
       framesThisSecond.current += 1;
       setReceived((n) => n + 1);
       setLastSeq(event.seq);
@@ -147,6 +154,9 @@ export function useConnection() {
             `#${event.seq} SIMULATOR_STATUS rate=${event.payload.rate}${event.payload.requestId ? ` (${event.payload.requestId})` : ''}`,
           );
           break;
+        case 'PONG':
+          // Heartbeat: handled by ConnectionManager (RTT). Not logged, every 5 s would flood the log.
+          break;
         case 'ERROR':
           append(
             'error',
@@ -158,31 +168,34 @@ export function useConnection() {
       }
     });
 
-    const offInvalid = client.onInvalidFrame((error) => {
+    const offInvalid = manager.onInvalidFrame((error) => {
       setInvalid((n) => n + 1);
       append('error', `rejected server frame: ${error.code}`);
     });
 
-    client.connect();
+    manager.connect();
 
     // Cleanup runs on unmount AND in StrictMode's dev double-mount.
+    // dispose() clears the retry/heartbeat timers too: a timer left behind would reconnect
+    // a socket for a component that no longer exists.
     return () => {
       clearInterval(rateMeter);
-      offStatus();
+      offState();
       offEvent();
       offInvalid();
-      client.close(1000, 'component unmounted');
-      clientRef.current = null;
+      manager.dispose();
+      managerRef.current = null;
     };
   }, [append]);
 
-  /** Every outgoing command gets a fresh requestId so its reply can be matched. */
-  const send = useCallback(
-    (command: CommandInput) => {
-      const requestId = `req-${++nextRequestId.current}`;
+  /** Runs a send and logs it; a closed socket throws, and the error goes to the log. */
+  const logSend = useCallback(
+    (label: string, run: (manager: ConnectionManager) => string | null) => {
+      const manager = managerRef.current;
+      if (!manager) return;
       try {
-        clientRef.current?.send({ ...command, requestId } as ClientCommand);
-        append('out', `${command.type} ${JSON.stringify(command.payload)} (${requestId})`);
+        const requestId = run(manager);
+        append('out', requestId ? `${label} (${requestId})` : `${label} (sent on resync)`);
       } catch (err) {
         append('system', err instanceof Error ? err.message : String(err));
       }
@@ -190,16 +203,31 @@ export function useConnection() {
     [append],
   );
 
-  const connect = useCallback(() => clientRef.current?.connect(), []);
-  const disconnect = useCallback(
-    () => clientRef.current?.close(1000, 'user clicked disconnect'),
-    [],
+  /** The manager gives every outgoing command a fresh requestId so its reply can be matched. */
+  const send = useCallback(
+    (command: CommandInput) =>
+      logSend(`${command.type} ${JSON.stringify(command.payload)}`, (m) => m.send(command)),
+    [logSend],
   );
+
+  const connect = useCallback(() => managerRef.current?.connect(), []);
+  const disconnect = useCallback(() => managerRef.current?.disconnect(), []);
+  const reconnect = useCallback(() => managerRef.current?.reconnectNow(), []);
+  const simulateNetworkFailure = useCallback(
+    () => logSend('DEBUG_DROP_CONNECTION', (m) => m.simulateNetworkFailure()),
+    [logSend],
+  );
+  const freeze = useCallback(() => {
+    managerRef.current?.freeze();
+    append('system', 'socket frozen: incoming frames are dropped (simulated half-open)');
+  }, [append]);
   const sendEcho = useCallback((text: string) => send({ type: 'ECHO', payload: { text } }), [send]);
   const toggleSubscription = useCallback(
     (symbol: MarketSymbol, on: boolean) =>
-      send({ type: on ? 'SUBSCRIBE' : 'UNSUBSCRIBE', payload: { symbols: [symbol] } }),
-    [send],
+      logSend(`${on ? 'SUBSCRIBE' : 'UNSUBSCRIBE'} ${symbol}`, (m) =>
+        m.setSubscription(symbol, on),
+      ),
+    [logSend],
   );
   const setRate = useCallback(
     (next: MarketRate) => send({ type: 'SET_RATE', payload: { rate: next } }),
@@ -208,7 +236,7 @@ export function useConnection() {
   const sendBadFrame = useCallback(
     (kind: BadFrameKind) => {
       try {
-        clientRef.current?.sendRaw(BAD_FRAMES[kind]);
+        managerRef.current?.sendRaw(BAD_FRAMES[kind]);
         append('out', `raw ${BAD_FRAMES[kind]}`);
       } catch (err) {
         append('system', err instanceof Error ? err.message : String(err));
@@ -218,8 +246,7 @@ export function useConnection() {
   );
 
   return {
-    status,
-    lastClose,
+    connection,
     clientId,
     serverTime,
     received,
@@ -232,6 +259,9 @@ export function useConnection() {
     log,
     connect,
     disconnect,
+    reconnect,
+    simulateNetworkFailure,
+    freeze,
     sendEcho,
     toggleSubscription,
     setRate,

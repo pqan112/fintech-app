@@ -6,6 +6,60 @@
 >
 > Bản tóm tắt theo lesson: [lesson-03-mock-market-engine](../lessons/lesson-03-mock-market-engine.md).
 
+## Thuật ngữ (đọc trước)
+
+Thuật ngữ protocol và trading cơ bản (bid, ask, symbol…) nằm trong [02-message-protocol](02-message-protocol.md).
+
+> **Chữ "tick" có hai nghĩa trong doc này, đừng nhầm:**
+>
+> - **price tick**: bước giá nhỏ nhất. BTC có tick 0.01, nên giá 90000.01 lưu thành số nguyên `9000001`.
+> - **timer tick**: một lần callback của timer engine, khoảng mỗi 50 ms (`TICK_MS`).
+
+### Trading
+
+- **Spread**: ask − bid. Spread càng hẹp thì thị trường càng "lỏng" (dễ mua bán).
+- **Mid**: điểm giữa bid và ask, `(bid + ask) / 2`.
+- **bps (basis point)**: 0.01 %. Ví dụ 2 bps của 90 000 là 18.
+- **Order book (sổ lệnh)**: danh sách lệnh mua và bán đang chờ khớp, gom theo mức giá.
+- **Level**: một mức giá trong order book, kèm tổng số lượng ở mức đó. "Top 10" là 10 mức giá tốt nhất mỗi bên.
+- **Crossed book**: bid ≥ ask. Điều này vô lý (lẽ ra đã khớp lệnh rồi), nên đó là bug.
+- **Matching engine**: phần lõi của sàn, ghép lệnh mua với lệnh bán.
+- **Venue**: một sàn, hay một nguồn giá (Binance, Coinbase…).
+- **Market data / feed**: dòng dữ liệu liên tục gồm giá, trade và order book.
+- **Snapshot vs diff**: snapshot gửi toàn bộ trạng thái hiện tại. Diff chỉ gửi phần thay đổi: nhẹ hơn, nhưng mất một diff là sai luôn.
+- **Resync**: lấy lại trạng thái đúng sau khi lỡ dữ liệu (Lesson 05/06).
+
+### Engine giả lập
+
+- **Rate (msg/s)**: số message mỗi giây.
+- **Timer resolution**: độ mịn của đồng hồ hệ điều hành. Trên Windows khoảng 1–16 ms, nên `setTimeout(fn, 1)` có thể thực tế là 15 ms.
+- **Budget / accumulator**: biến cộng dồn "số event còn nợ". Phần lẻ được giữ lại cho lần sau, không bị vứt.
+- **Batch (lô)**: gom nhiều event phát ra trong một lần, thay vì mỗi event một lần.
+- **Elapsed**: thời gian thật đã trôi qua kể từ lần trước.
+- **Stall**: tiến trình bị đứng (máy sleep, dừng debugger) rồi chạy tiếp.
+- **Random walk**: mỗi bước, giá đi lên hoặc xuống một lượng ngẫu nhiên nhỏ.
+- **PRNG / seed / deterministic**: PRNG là bộ sinh số "giả ngẫu nhiên" bằng công thức. Cùng seed (số khởi đầu) thì ra cùng một dãy số. Nhờ vậy kết quả lặp lại được (deterministic), tái hiện bug được.
+- **Invariant**: điều luôn phải đúng, ví dụ `bid < ask`. Test canh giữ invariant.
+- **Idempotent**: gọi nhiều lần cũng như gọi một lần. `start()` gọi hai lần không tạo hai timer; áp một snapshot hai lần vẫn đúng.
+
+### Nest
+
+- **Interface**: mô tả hình dạng của một object. Chỉ tồn tại lúc compile, runtime không còn.
+- **DI (dependency injection)**: Nest tự tạo object và truyền vào constructor, thay vì class tự gọi `new`. Nhờ vậy test thay được bằng object giả.
+- **Provider / token / `useFactory`**: provider là thứ Nest biết cách tạo. Token là "tên" (một hằng) để tìm provider, dùng khi không dùng class làm khoá được (ví dụ interface). `useFactory` là hàm tự viết để tạo provider.
+- **Lifecycle hook**: `onModuleInit` / `onModuleDestroy`, được Nest gọi khi app bật / tắt. Chỗ để bật và dọn timer.
+- **Publisher / subscriber**: bên phát event / bên đăng ký nhận event.
+- **Broadcast**: gửi cho **mọi** client.
+- **Hot reload**: sửa code xong, dev server tự chạy lại.
+- **Overhead**: chi phí phụ, ngoài phần việc chính.
+- **Index**: cấu trúc tra cứu chuẩn bị sẵn (ví dụ `symbol → Set<connection>`), để khỏi phải duyệt hết danh sách mỗi lần.
+
+### Frontend
+
+- **Render**: React gọi lại component để tính ra UI mới. Render nhiều = tốn CPU.
+- **`useRef` vs `useState`**: đổi state thì React render lại. Đổi ref thì không, nên ref hợp để đếm nhanh.
+- **External store / coalescing / throttling**: giới thiệu trước, Lesson 07/09 giải thích kỹ. External store là state nằm ngoài React. Coalescing là chỉ giữ giá trị mới nhất (90000, 90001, 90002 → 90002). Throttling là giới hạn số lần một việc chạy mỗi giây.
+
 ## What I learned
 
 - Market data nằm sau interface `MarketDataProvider`. `MockMarketDataProvider` sinh data, `MarketEventPublisher` đẩy tới client đã subscribe. Gateway không biết giá đến từ đâu.

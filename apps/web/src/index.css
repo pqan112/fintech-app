@@ -41,18 +41,24 @@ body {
   font-weight: bold;
 }
 
-.badge-idle,
-.badge-closed {
+.badge-disconnected {
   background: #f6465d33;
   color: #f6465d;
 }
 
-.badge-connecting {
+.badge-connecting,
+.badge-reconnecting {
   background: #f0b90b33;
   color: #f0b90b;
 }
 
-.badge-open {
+.badge-resyncing,
+.badge-frozen {
+  background: #3b82f633;
+  color: #60a5fa;
+}
+
+.badge-connected {
   background: #0ecb8133;
   color: #0ecb81;
 }

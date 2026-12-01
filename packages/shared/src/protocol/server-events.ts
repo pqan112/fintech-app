@@ -98,6 +98,8 @@ export const ServerEventSchema = z.discriminatedUnion('type', [
     }),
   ),
   serverEvent('ERROR', ProtocolErrorSchema),
+  /** Lesson 04: reply to PING. The client measures round-trip time from it. */
+  serverEvent('PONG', z.object({ requestId: RequestIdSchema })),
 ]);
 
 /** Types are inferred from the schemas: one source of truth, so type and validator cannot drift. */

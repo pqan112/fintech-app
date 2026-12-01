@@ -50,6 +50,7 @@ describe('parseServerEvent', () => {
       envelope('SIMULATOR_STATUS', { rate: 100 }),
       envelope('SIMULATOR_STATUS', { rate: 1000, requestId: 'r4' }),
       envelope('ERROR', { code: 'INVALID_JSON', message: 'bad' }),
+      envelope('PONG', { requestId: 'r5' }),
     ];
     for (const sample of samples) expect(parseServerEvent(frame(sample)).ok).toBe(true);
   });
@@ -154,6 +155,19 @@ describe('parseClientCommand', () => {
         error: { code: 'INVALID_MESSAGE', requestId: 'r5' },
       });
     }
+  });
+
+  it('accepts the Lesson 04 heartbeat and debug commands', () => {
+    for (const type of ['PING', 'DEBUG_DROP_CONNECTION']) {
+      expect(parseClientCommand(frame({ type, requestId: 'r1', payload: {} }))).toEqual({
+        ok: true,
+        value: { type, requestId: 'r1', payload: {} },
+      });
+    }
+  });
+
+  it('rejects a PONG without requestId (the client could not match it to its PING)', () => {
+    expect(parseServerEvent(frame(envelope('PONG', {}))).ok).toBe(false);
   });
 
   it('rejects a command without requestId', () => {

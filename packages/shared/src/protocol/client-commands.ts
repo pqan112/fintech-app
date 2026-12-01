@@ -23,6 +23,16 @@ export const ClientCommandSchema = z.discriminatedUnion('type', [
   clientCommand('ECHO', z.object({ text: z.string().max(1000) })),
   /** Debug control: change the GLOBAL simulator rate (one engine for all clients). */
   clientCommand('SET_RATE', z.object({ rate: MarketRateSchema })),
+  /**
+   * Lesson 04: application-level heartbeat. Browsers cannot send WebSocket ping frames,
+   * so the client asks "are you there?" itself and expects PONG with the same requestId.
+   */
+  clientCommand('PING', z.object({})),
+  /**
+   * Lesson 04 debug control: the server kills this socket WITHOUT a close frame
+   * (socket.terminate()), so the client sees code 1006, exactly like a real network failure.
+   */
+  clientCommand('DEBUG_DROP_CONNECTION', z.object({})),
 ]);
 
 export type ClientCommand = z.infer<typeof ClientCommandSchema>;

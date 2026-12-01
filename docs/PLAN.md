@@ -5,8 +5,8 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Trạng thái hiện tại
 
-- **Lesson đang làm:** — (03 xong, chờ commit)
-- **Lesson tiếp theo:** 04 — Connection lifecycle + reconnect
+- **Lesson đang làm:** — (04 xong, chờ commit)
+- **Lesson tiếp theo:** 05 — Sequence numbers + gap detection + replay
 - **Chạy app:** `pnpm dev` → web http://localhost:5173, api http://localhost:4000/api, ws ws://localhost:4000/ws
 
 ## Roadmap
@@ -16,8 +16,8 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 | 00  | Setup: monorepo, tooling, rules/skills, graphify, memory graph | ✅ done              | —                                                                                                                                | `707fe88` |
 | 01  | Native WebSocket cơ bản                                        | ✅ done              | [L01](lessons/lesson-01-websocket-basics.md) · [01](fintech/01-websocket-basics.md)                                              | `3546612` |
 | 02  | Typed message protocol + market events                         | ✅ done              | [L02](lessons/lesson-02-message-protocol.md) · [02](fintech/02-message-protocol.md)                                              | `c56ac99` |
-| 03  | Mock market-data engine + live price                           | ✅ done (chờ commit) | [L03](lessons/lesson-03-mock-market-engine.md) · [07](fintech/07-websocket-performance.md), [02](fintech/02-message-protocol.md) |           |
-| 04  | Connection lifecycle + reconnect + backoff + jitter            | ⬜ todo              | 03-reconnection                                                                                                                  |           |
+| 03  | Mock market-data engine + live price                           | ✅ done              | [L03](lessons/lesson-03-mock-market-engine.md) · [07](fintech/07-websocket-performance.md), [02](fintech/02-message-protocol.md) | `59d0a11` |
+| 04  | Connection lifecycle + reconnect + backoff + jitter            | ✅ done (chờ commit) | [L04](lessons/lesson-04-reconnect.md) · [03](fintech/03-reconnection.md)                                                         |           |
 | 05  | Sequence numbers + gap detection + replay                      | ⬜ todo              | 04-sequence-and-replay                                                                                                           |           |
 | 06  | REST snapshot + WS incremental (Postgres + Prisma)             | ⬜ todo              | 05-rest-websocket-sync                                                                                                           |           |
 | 07  | Zustand + external store + useSyncExternalStore                | ⬜ todo              | 08-react-external-store                                                                                                          |           |
@@ -30,6 +30,34 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 | 14  | Production considerations + final review                       | ⬜ todo              | 11-production-considerations                                                                                                     |           |
 
 ## Nhật ký
+
+### 2026-12-01 — Lesson 04
+
+**Đã làm**
+
+- Shared: command `PING`, `DEBUG_DROP_CONNECTION`; event `PONG`.
+- Api: `ClientConnection.heartbeat()` / `terminate()`, gateway ping mỗi 10 s (`SERVER_HEARTBEAT_MS`), `CommandHandler` xử lý PING và DEBUG_DROP_CONNECTION.
+- Web: `backoff.ts` (full jitter), `ConnectionManager` (state machine DISCONNECTED / CONNECTING / CONNECTED / RECONNECTING / RESYNCING, heartbeat, resync, `dispose()`), `WsClient.close()` báo `closed` ngay, panel có Reconnect / Simulate Network Failure / Freeze + nhãn stale.
+- Test: shared 23, api 41, web 25. Smoke qua Vite proxy: PONG RTT 2 ms, drop → 1006.
+
+**Quyết định quan trọng**
+
+- `ConnectionManager` tách khỏi `WsClient`: transport khác chính sách retry.
+- Full jitter, base 500 ms, cap 30 s, PING 5 s, pongTimeout 3 s (user giữ mặc định).
+- Hai tầng heartbeat: client PING tầng app (browser không gửi được ping frame), server ws ping native để dọn client chết.
+- Reset backoff khi PONG đầu tiên về, không reset khi `open` (chống crash-loop).
+- RESYNCING chỉ gửi lại SUBSCRIBE. Replay theo seq ở Lesson 05.
+- Thêm nút Freeze (user đồng ý) để thấy heartbeat bắt half-open.
+
+**Câu hỏi của user trong buổi học**
+
+- (không có)
+
+**Chưa làm / để sau**
+
+- Không retry theo close code (vd 1008 / 4401), không dừng retry khi `navigator.onLine === false`: để bài tập trong doc 03.
+- Không giới hạn số lần retry.
+- Memory-graph MCP không kết nối được (timeout). Entity Lesson-04 được ghi tay vào `.memory/memory-graph.jsonl`, theo cùng format.
 
 ### 2026-12-01 — Lesson 03
 
@@ -120,6 +148,6 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Ôn lại nhanh trước buổi sau
 
-1. Giải thích lại công thức budget trong `MockMarketDataProvider.tick()` và vì sao cộng `elapsed` thật chứ không cộng `TICK_MS` (doc 07, "Common mistakes").
-2. Làm bài tập 1 và 4 trong [fintech/07-websocket-performance](fintech/07-websocket-performance.md): quan sát UI ở 1000 msg/s; thay `elapsed` bằng `TICK_MS` rồi xem test fail.
-3. Trả lời câu interview 1, 3, 4 của doc 07 mà không nhìn doc.
+1. Vẽ lại state machine 5 trạng thái và giải thích vì sao RESYNCING khác CONNECTED ([fintech/03](fintech/03-reconnection.md), "Core concept").
+2. Làm bài tập 4 và 5 trong doc 03: chuyển reset `attempt` sang `onOpen`, xoá `closingOnPurpose`, xem test nào fail.
+3. Trả lời câu interview 1, 2, 6 của doc 03 mà không nhìn doc.

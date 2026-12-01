@@ -2,6 +2,61 @@
 
 > Code: `packages/shared/src/protocol/`, `apps/api/src/realtime/`, `apps/web/src/realtime/`, `apps/web/src/features/connection/ConnectionPanel.tsx`
 
+## Thuật ngữ (đọc trước)
+
+Thuật ngữ mạng và WebSocket (RTT, frame, socket…) được giải thích trong [01-websocket-basics](01-websocket-basics.md).
+
+### Protocol
+
+- **Protocol**: bộ luật hai bên thống nhất về format của message.
+- **Contract**: protocol được viết thành code dùng chung (`packages/shared`), để web và api không thể hiểu lệch nhau.
+- **Envelope (phong bì)**: các field chung bọc ngoài mọi message: `type`, `seq`, `timestamp`, `payload`. Giống phong bì thư: bên ngoài ghi loại thư và số thứ tự, bên trong là nội dung.
+- **Payload**: phần nội dung riêng của từng loại message.
+- **Event vs command**: event là server báo "việc này đã xảy ra" (`PRICE_UPDATE`). Command là client yêu cầu "hãy làm việc này" (`SUBSCRIBE`).
+- **seq (sequence number)**: số thứ tự 1, 2, 3… mà server đánh cho mỗi frame. Thiếu một số là biết đã mất message.
+- **requestId**: mã client tự đặt cho mỗi command. Server chép nó vào reply, để client biết reply nào trả lời command nào. Việc ghép này gọi là **correlation**.
+- **Timestamp ISO-8601 UTC**: thời gian dạng chuỗi chuẩn, ví dụ `2026-12-01T10:00:00.000Z`. Chữ `Z` nghĩa là giờ UTC (Việt Nam = UTC+7).
+- **Subscribe / unsubscribe**: đăng ký / huỷ nhận dữ liệu của một symbol.
+
+### Type và validate
+
+- **Runtime vs compile time**: compile time là lúc `tsc` kiểm tra code. Runtime là lúc code chạy thật. Type của TypeScript biến mất lúc runtime, nên dữ liệu từ mạng vẫn phải kiểm tra.
+- **Shape**: cấu trúc của một object: có những field nào, mỗi field kiểu gì.
+- **Discriminated union**: kiểu "một trong nhiều dạng". Mọi dạng có chung một field (gọi là **discriminant**, ở đây là `type`) mang giá trị khác nhau. Kiểm tra `type` xong là TypeScript biết đang ở dạng nào.
+- **Boundary / edge (biên)**: chỗ dữ liệu từ bên ngoài (mạng) đi vào code của ta. Validate một lần ở đó, bên trong dùng yên tâm.
+- **Parse / validate**: parse là biến text thô thành dữ liệu có cấu trúc (`JSON.parse`). Validate là kiểm tra dữ liệu đó có đúng luật không.
+- **`unknown`**: kiểu TypeScript "chưa biết là gì", bắt buộc kiểm tra trước khi dùng. `any` thì cho dùng bừa.
+- **Schema**: bản mô tả dữ liệu hợp lệ trông thế nào, dùng để validate lúc runtime.
+- **zod / `z.infer`**: zod là thư viện viết schema. `z.infer` lấy type TypeScript ra từ schema, nên không phải viết type hai lần.
+- **Type guard**: hàm tự viết dạng `isX(value): value is X` để kiểm tra kiểu.
+- **Exhaustive switch / `assertNever`**: `switch` xử lý đủ mọi giá trị của `type`. Thêm type mới mà quên `case` thì compile lỗi.
+- **Strict / lenient**: schema strict từ chối message có field lạ. Schema lenient bỏ field lạ đi và vẫn chấp nhận message.
+- **Forward compatibility**: server bản mới thêm field, client bản cũ vẫn chạy bình thường.
+- **Dependency runtime**: thư viện được đóng gói vào app và chạy trên máy user. Khác với devDependency, chỉ dùng lúc build/test.
+- **Tree-shake**: bundler tự bỏ phần thư viện không được dùng, cho file nhẹ hơn.
+
+### Số và tiền
+
+- **Float (IEEE-754)**: cách máy tính lưu số thập phân ở dạng nhị phân. Nó không chính xác tuyệt đối: `0.1 + 0.2 = 0.30000000000000004`.
+- **Decimal string**: gửi số dưới dạng chuỗi (`"90001.23"`) để không mất độ chính xác.
+- **2^53**: số nguyên lớn nhất mà `number` của JS lưu chính xác (~9 triệu tỉ).
+
+### Server
+
+- **maxPayload**: giới hạn kích thước một frame (ở đây 1 MB). Frame lớn hơn thì kết nối bị đóng.
+- **Backpressure**: bên nhận đọc chậm hơn bên gửi, nên bên gửi phải chậm lại thay vì dồn đống trong bộ nhớ.
+- **Graceful close**: đóng kết nối đàng hoàng (gửi close frame, chờ bên kia xác nhận) thay vì cắt ngang.
+- **Event loop**: Node chạy JS trên **một** luồng. Một việc nặng (ví dụ parse 100 MB) chặn mọi việc khác tới khi xong.
+- **Audit**: lưu vết để sau này tra lại ai làm gì, và vì sao một request bị từ chối.
+- **Protobuf / SBE**: format binary thay cho text JSON. Nhỏ và nhanh hơn, nhưng mắt người không đọc được.
+- **Low-latency**: độ trễ thấp.
+
+### Trading cơ bản
+
+- **Symbol**: cặp giao dịch. `BTCUSDT` là giá BTC tính bằng USDT (một stablecoin ≈ 1 USD).
+- **Bid / ask**: bid là giá cao nhất người mua đang sẵn sàng trả. Ask là giá thấp nhất người bán chấp nhận. Mua ngay thì khớp ở ask, bán ngay thì khớp ở bid.
+- **Trade**: một lần khớp lệnh, gồm giá, số lượng và bên chủ động (BUY/SELL).
+
 ## What I learned
 
 - Mọi frame server gửi xuống có **cùng một envelope**: `{ type, seq, timestamp, payload }`. `type` là trường phân biệt (discriminant) của một **discriminated union**.

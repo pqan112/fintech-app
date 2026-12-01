@@ -2,6 +2,46 @@
 
 > Code: `apps/api/src/realtime/`, `apps/web/src/realtime/`, `apps/web/src/features/connection/`
 
+## Thuật ngữ (đọc trước)
+
+### Mạng
+
+- **TCP**: giao thức đảm bảo dữ liệu tới đủ và đúng thứ tự giữa hai máy. Giống một đường ống: mở ống tốn công (bắt tay), mở rồi thì gửi qua lại thoải mái.
+- **TLS**: lớp mã hoá chạy trên TCP. `https://` và `wss://` là có TLS. Bắt tay TLS tốn thêm 1–2 RTT.
+- **HTTP request/response**: client hỏi một câu, server trả lời một câu, xong. Server không tự lên tiếng trước được.
+- **Header**: phần "phong bì" của mỗi request/response HTTP (Cookie, Authorization, User-Agent…). Header bị gửi lại nguyên vẹn mỗi lần, dù dữ liệu thật chỉ vài byte.
+- **RTT (round-trip time)**: thời gian một gói tin đi từ client tới server rồi quay về. Localhost ~1 ms, cùng thành phố ~10–30 ms, khác châu lục ~150–300 ms.
+- **Latency (độ trễ)**: khoảng thời gian từ lúc sự việc xảy ra tới lúc client thấy nó.
+- **Băng thông (bandwidth)**: số byte truyền được mỗi giây.
+- **Keep-alive**: giữ kết nối TCP mở để request sau dùng lại, khỏi bắt tay lại.
+- **Proxy / load balancer**: máy đứng giữa client và server để chuyển tiếp request. Load balancer chia request cho nhiều server. Trong repo này, Vite dev server là một proxy: browser gọi `:5173/ws`, Vite chuyển tiếp tới api `:4000`.
+
+### WebSocket
+
+- **Socket**: một đầu của kết nối. Trong browser, đó là object `WebSocket`.
+- **Polling**: client hỏi lại theo chu kỳ: "có gì mới không?".
+- **Long polling**: client hỏi, server giữ request lại cho tới khi có dữ liệu mới mới trả lời, rồi client hỏi lại ngay.
+- **SSE (Server-Sent Events)**: server đẩy dữ liệu **một chiều** qua một response HTTP không bao giờ kết thúc. Client không gửi ngược lại qua kênh đó được.
+- **Server push**: server tự gửi dữ liệu mà client không cần hỏi.
+- **Full-duplex**: hai chiều gửi cùng lúc trên một kết nối, như gọi điện thoại. Ngược lại là bộ đàm: phải chờ tới lượt.
+- **Handshake (bắt tay)**: bước hai bên thoả thuận trước khi trao đổi dữ liệu. WebSocket bắt tay bằng một request HTTP có `Upgrade: websocket`, server trả `101 Switching Protocols`.
+- **Frame**: một "gói" dữ liệu WebSocket. Frame text/binary chở dữ liệu, ping/pong kiểm tra kết nối còn sống, close dùng để đóng.
+- **Ping / pong**: một bên hỏi "còn đó không?", bên kia đáp "còn". Lesson 04 dùng cơ chế này (xem [03-reconnection](03-reconnection.md)).
+- **readyState**: trạng thái hiện tại của socket, từ 0 (đang kết nối) tới 3 (đã đóng).
+- **Close code**: con số giải thích vì sao kết nối đóng (1000 bình thường, 1006 bất thường…).
+
+### Code (React, Nest)
+
+- **Transport**: tầng chỉ lo chuyển dữ liệu qua lại (mở socket, gửi, nhận), không hiểu dữ liệu nghĩa là gì. Ở đây là `WsClient`.
+- **Gateway (Nest)**: class phía server nhận kết nối WebSocket (`RealtimeGateway`). Nó giống controller, nhưng cho WebSocket thay vì HTTP.
+- **Adapter**: lớp nối Nest với một thư viện socket cụ thể. `WsAdapter` dùng thư viện `ws`.
+- **Listener / unsubscribe**: listener là hàm đăng ký để được gọi khi có sự kiện. Hàm `off…()` trả về dùng để huỷ đăng ký.
+- **Mount / unmount**: component xuất hiện / biến mất khỏi màn hình.
+- **Cleanup**: hàm mà `useEffect` trả về. React gọi nó khi unmount, để đóng socket và xoá timer.
+- **StrictMode**: chế độ dev của React. Nó cố ý mount → unmount → mount lại mỗi component, để lộ ra chỗ thiếu cleanup.
+- **Leak (rò rỉ)**: tài nguyên (socket, timer, listener) được mở ra mà không ai đóng lại.
+- **Nợ kỹ thuật**: cách làm tạm, biết là chưa tốt, ghi lại để sửa sau.
+
 ## What I learned
 
 - WebSocket bắt đầu bằng **một request HTTP** có header `Upgrade: websocket`. Server đồng ý thì trả `101 Switching Protocols`. Từ đó **cùng một kết nối TCP** được giữ mở và dùng cho cả hai chiều.

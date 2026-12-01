@@ -7,7 +7,10 @@ export function ConnectionPanel() {
   const c = useConnection();
   const [text, setText] = useState('hello');
   const [bookSymbol, setBookSymbol] = useState<MarketSymbol>('BTCUSDT');
-  const open = c.status === 'open';
+  const conn = c.connection;
+  // Commands need a usable socket. RESYNCING is open too, but the app is not live yet.
+  const open = conn.state === 'CONNECTED';
+  const hasSocket = conn.state === 'CONNECTED' || conn.state === 'RESYNCING';
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -18,13 +21,20 @@ export function ConnectionPanel() {
     <section className="panel">
       <h2>WebSocket</h2>
       <p>
-        Status: <span className={`badge badge-${c.status}`}>{c.status.toUpperCase()}</span>
-        {c.lastClose && (
+        Status: <span className={`badge badge-${conn.state.toLowerCase()}`}>{conn.state}</span>
+        {conn.frozen && <span className="badge badge-frozen"> FROZEN</span>}
+        {conn.lastClose && (
           <span className="muted">
             {' '}
-            last close: {c.lastClose.code} {c.lastClose.wasClean ? '(clean)' : '(abnormal)'}
+            last close: {conn.lastClose.code} {conn.lastClose.reason}{' '}
+            {conn.lastClose.wasClean ? '(clean)' : '(abnormal)'}
           </span>
         )}
+      </p>
+      <p className="muted">
+        reconnects: {conn.reconnectCount} · failed attempts: {conn.attempt} · next retry:{' '}
+        {conn.nextRetryInMs !== null ? `${conn.nextRetryInMs} ms` : '—'} · RTT:{' '}
+        {conn.rttMs !== null ? `${conn.rttMs} ms` : '—'}
       </p>
       <p className="muted">
         clientId: {c.clientId ?? '—'} · server-time: {c.serverTime ?? '—'} · events: {c.received} ·
@@ -32,18 +42,32 @@ export function ConnectionPanel() {
       </p>
 
       <div className="row">
-        <button onClick={c.connect} disabled={open || c.status === 'connecting'}>
+        <button onClick={c.connect} disabled={conn.state !== 'DISCONNECTED'}>
           Connect
         </button>
-        <button onClick={c.disconnect} disabled={!open}>
+        <button onClick={c.disconnect} disabled={conn.state === 'DISCONNECTED'}>
           Disconnect
         </button>
+        <button onClick={c.reconnect}>Reconnect</button>
         <form onSubmit={onSubmit} className="row">
           <input value={text} onChange={(e) => setText(e.target.value)} />
           <button type="submit" disabled={!open}>
             Send echo
           </button>
         </form>
+      </div>
+
+      <h3>Debug: break the connection</h3>
+      <div className="row">
+        <button onClick={c.simulateNetworkFailure} disabled={!open}>
+          Simulate Network Failure
+        </button>
+        <button onClick={c.freeze} disabled={!hasSocket || conn.frozen}>
+          Freeze (half-open)
+        </button>
+        <span className="muted">
+          kill the socket (1006) · go silent until the heartbeat notices
+        </span>
       </div>
 
       <h3>Simulator rate (global, all clients)</h3>
@@ -56,7 +80,7 @@ export function ConnectionPanel() {
         <span className="muted">current: {c.rate ?? '—'}</span>
       </div>
 
-      <h3>Market</h3>
+      <h3>Market {!open && <span className="error">(stale: not live, prices may be old)</span>}</h3>
       <table className="market">
         <thead>
           <tr>

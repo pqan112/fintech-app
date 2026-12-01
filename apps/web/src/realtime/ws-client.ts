@@ -10,10 +10,11 @@ import {
  *
  * Transport + boundary validation only: raw text in, typed ServerEvent out.
  * It knows nothing about React or what a PRICE_UPDATE means.
- * No reconnect yet (Lesson 04).
+ * ONE socket, no retry logic: reconnect, backoff and heartbeat live in ConnectionManager
+ * (Lesson 04). This status is the raw socket's, not the app's connection state.
  */
 
-export type ConnectionStatus = 'idle' | 'connecting' | 'open' | 'closed';
+export type SocketStatus = 'idle' | 'connecting' | 'open' | 'closed';
 
 export interface CloseInfo {
   /** 1000 = normal, 1001 = going away, 1006 = abnormal (no close frame, e.g. server died) */
@@ -22,7 +23,7 @@ export interface CloseInfo {
   wasClean: boolean;
 }
 
-type StatusListener = (status: ConnectionStatus, lastClose: CloseInfo | null) => void;
+type StatusListener = (status: SocketStatus, lastClose: CloseInfo | null) => void;
 type EventListener = (event: ServerEvent) => void;
 type InvalidFrameListener = (error: ProtocolError, raw: string) => void;
 
@@ -34,7 +35,7 @@ const READY_STATE_OPEN = 1;
 
 export class WsClient {
   private socket: WebSocket | null = null;
-  private status: ConnectionStatus = 'idle';
+  private status: SocketStatus = 'idle';
   private lastClose: CloseInfo | null = null;
   private readonly statusListeners = new Set<StatusListener>();
   private readonly eventListeners = new Set<EventListener>();
@@ -45,7 +46,7 @@ export class WsClient {
     private readonly WebSocketImpl: WebSocketConstructor = WebSocket,
   ) {}
 
-  getStatus(): ConnectionStatus {
+  getStatus(): SocketStatus {
     return this.status;
   }
 
@@ -73,9 +74,21 @@ export class WsClient {
     };
   }
 
-  /** Starts the closing handshake. Status becomes 'closed' when the close event arrives. */
+  /**
+   * Closes the socket and reports 'closed' AT ONCE (Lesson 04).
+   *
+   * The close handshake still runs in the background, but we stop listening now. On a
+   * half-open connection (the reason a heartbeat closes it) the server's close frame may
+   * never arrive, and the browser could wait a long time before firing 'close'.
+   * Waiting for it would delay the reconnect for nothing.
+   */
   close(code = 1000, reason = 'client closed'): void {
-    this.socket?.close(code, reason);
+    const socket = this.socket;
+    if (!socket) return;
+    this.detach(socket);
+    socket.close(code, reason);
+    this.lastClose = { code, reason, wasClean: code === 1000 };
+    this.setStatus('closed');
   }
 
   /** The only way to send in normal code: the compiler checks the command shape. */
@@ -133,7 +146,7 @@ export class WsClient {
     for (const listener of this.invalidFrameListeners) listener(error, raw);
   }
 
-  private setStatus(status: ConnectionStatus): void {
+  private setStatus(status: SocketStatus): void {
     this.status = status;
     for (const listener of this.statusListeners) listener(status, this.lastClose);
   }

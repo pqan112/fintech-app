@@ -10,6 +10,7 @@ You may use AI to write code, but the purpose is learning.
   - what alternative approaches exist
   - why we did not choose them
 - Prefer simple code over premature abstractions.
+- Explain every new term in plain words the first time it appears: in the lesson-start plan, in chat, and in the topic doc's `Thuật ngữ (đọc trước)` section. Never assume jargon is known (e.g. jitter, backpressure, idempotent, bps). Use an everyday analogy or a concrete number.
 
 Do NOT introduce:
 

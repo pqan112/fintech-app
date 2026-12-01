@@ -16,6 +16,8 @@ import { ConnectionRegistry } from './connection-registry.js';
 import { RAW_FRAME } from './ws-adapter.js';
 
 export const SERVER_TIME_INTERVAL_MS = 1000;
+/** Lesson 04: how often the server pings every client. A client gets one interval to answer. */
+export const SERVER_HEARTBEAT_MS = 10_000;
 
 /**
  * Lesson 02: the gateway is the protocol BOUNDARY, nothing more.
@@ -32,6 +34,7 @@ export class RealtimeGateway
 {
   private readonly logger = new Logger(RealtimeGateway.name);
   private serverTimeTimer: NodeJS.Timeout | undefined;
+  private heartbeatTimer: NodeJS.Timeout | undefined;
 
   constructor(
     private readonly registry: ConnectionRegistry,
@@ -42,6 +45,9 @@ export class RealtimeGateway
   afterInit(): void {
     // Server push: nobody asked for this message. HTTP request/response cannot do that.
     this.serverTimeTimer = setInterval(() => this.broadcastServerTime(), SERVER_TIME_INTERVAL_MS);
+    // Without this, a client that vanished without a close frame stays in the registry
+    // forever, and the publisher keeps serialising events for a socket nobody reads.
+    this.heartbeatTimer = setInterval(() => this.checkHeartbeats(), SERVER_HEARTBEAT_MS);
   }
 
   handleConnection(socket: WebSocket): void {
@@ -76,6 +82,15 @@ export class RealtimeGateway
   onModuleDestroy(): void {
     // Timers outlive sockets unless cleared: always clean up on shutdown.
     clearInterval(this.serverTimeTimer);
+    clearInterval(this.heartbeatTimer);
+  }
+
+  private checkHeartbeats(): void {
+    for (const connection of this.registry.all()) {
+      // terminate() fires 'close' later, so handleDisconnect removes it from the registry.
+      if (!connection.heartbeat())
+        this.logger.warn(`heartbeat timeout, terminated ${connection.id}`);
+    }
   }
 
   private broadcastServerTime(): void {

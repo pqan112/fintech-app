@@ -1,6 +1,6 @@
 # Lesson 03 — Mock market-data engine + live price
 
-- **Commit:** (chờ commit)
+- **Commit:** `59d0a11`
 - **Kiến thức:** [fintech/07-websocket-performance](../fintech/07-websocket-performance.md) (rate control), [fintech/02-message-protocol](../fintech/02-message-protocol.md) (event mới)
 
 ## Mục tiêu

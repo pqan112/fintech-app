@@ -29,3 +29,15 @@
 {"type":"relation","from":"Lesson-03","to":"Decision-OrderBook-Snapshot","relationType":"implements"}
 {"type":"relation","from":"Decision-Fixed-Tick-Budget","to":"Pitfall-Timer-Drift","relationType":"prevents"}
 {"type":"relation","from":"Decision-Integer-Ticks","to":"Pitfall-Float-Prices","relationType":"prevents"}
+{"type":"entity","name":"Lesson-04","entityType":"Lesson","observations":["Connection lifecycle: ConnectionManager state machine DISCONNECTED/CONNECTING/CONNECTED/RECONNECTING/RESYNCING","Exponential backoff + full jitter (base 500 ms, cap 30 s), client PING/PONG heartbeat (5 s / 3 s), server ws ping 10 s","Debug controls: Disconnect, Reconnect, Simulate Network Failure (server terminate → 1006), Freeze (half-open)","Finished 2026-12-01, awaiting commit"]}
+{"type":"entity","name":"Decision-ConnectionManager-Separate","entityType":"Decision","observations":["Retry/heartbeat/resync live in ConnectionManager; WsClient stays one-socket transport","Why: transport vs policy; policy testable with fake timers + fake socket"]}
+{"type":"entity","name":"Decision-Two-Layer-Heartbeat","entityType":"Decision","observations":["Client sends app-level PING command (browsers cannot send ws ping frames); server uses native ws ping to terminate dead clients","Heartbeat timeout closes with code 4000 and reconnects without waiting for the close event"]}
+{"type":"entity","name":"Decision-Reset-Backoff-On-Pong","entityType":"Decision","observations":["attempt resets on first successful PONG, not on socket open","Why: a crash-looping server (accept then die) would otherwise be retried at base delay forever"]}
+{"type":"entity","name":"Pitfall-Half-Open-Socket","entityType":"Pitfall","observations":["A socket can stay readyState OPEN while nothing flows; only a timed heartbeat detects it","Waiting for the close event on such a socket can take very long; WsClient.close() reports closed immediately"]}
+{"type":"entity","name":"Pitfall-Thundering-Herd","entityType":"Pitfall","observations":["Clients that lose the socket together retry together without jitter, knocking the restarted server over again"]}
+{"type":"relation","from":"Lesson-04","to":"Decision-ConnectionManager-Separate","relationType":"implements"}
+{"type":"relation","from":"Lesson-04","to":"Decision-Two-Layer-Heartbeat","relationType":"implements"}
+{"type":"relation","from":"Lesson-04","to":"Decision-Reset-Backoff-On-Pong","relationType":"implements"}
+{"type":"relation","from":"Decision-Two-Layer-Heartbeat","to":"Pitfall-Half-Open-Socket","relationType":"prevents"}
+{"type":"relation","from":"Lesson-04","to":"Pitfall-Thundering-Herd","relationType":"prevents"}
+{"type":"relation","from":"Lesson-04","to":"Lesson-03","relationType":"builds-on"}

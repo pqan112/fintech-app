@@ -1,48 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServerEvent } from '@fintech/shared';
-import { WsClient, type ConnectionStatus, type WebSocketConstructor } from './ws-client';
-
-/** Minimal stand-in for the browser WebSocket. Test code plays the "server" side. */
-class FakeWebSocket {
-  static instances: FakeWebSocket[] = [];
-  readyState = 0; // CONNECTING
-  sent: string[] = [];
-  onopen: ((ev: unknown) => void) | null = null;
-  onmessage: ((ev: { data: unknown }) => void) | null = null;
-  onerror: ((ev: unknown) => void) | null = null;
-  onclose: ((ev: { code: number; reason: string; wasClean: boolean }) => void) | null = null;
-
-  constructor(public url: string) {
-    FakeWebSocket.instances.push(this);
-  }
-
-  send(data: string) {
-    this.sent.push(data);
-  }
-
-  close(code = 1000, reason = '') {
-    this.readyState = 3;
-    this.onclose?.({ code, reason, wasClean: true });
-  }
-
-  // --- helpers that simulate the server/network
-  serverAccepts() {
-    this.readyState = 1;
-    this.onopen?.({});
-  }
-
-  serverSends(data: unknown) {
-    this.onmessage?.({ data });
-  }
-
-  networkDrops() {
-    this.readyState = 3;
-    this.onclose?.({ code: 1006, reason: '', wasClean: false });
-  }
-}
-
-const Fake = FakeWebSocket as unknown as WebSocketConstructor;
-const lastSocket = () => FakeWebSocket.instances.at(-1)!;
+import { WsClient, type SocketStatus } from './ws-client';
+import { Fake, FakeWebSocket, lastSocket } from './testing/fake-websocket';
 
 const welcome: ServerEvent = {
   type: 'WELCOME',
@@ -58,7 +17,7 @@ describe('WsClient', () => {
 
   it('moves idle → connecting → open → closed', () => {
     const client = new WsClient('ws://test/ws', Fake);
-    const seen: ConnectionStatus[] = [];
+    const seen: SocketStatus[] = [];
     client.onStatus((s) => seen.push(s));
 
     expect(client.getStatus()).toBe('idle');
@@ -153,6 +112,25 @@ describe('WsClient', () => {
     lastSocket().serverSends(JSON.stringify(welcome));
 
     expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('close() reports closed at once, without waiting for the close event', () => {
+    // On a half-open connection the close handshake may never finish. We do not wait for it.
+    const client = new WsClient('ws://test/ws', Fake);
+    client.connect();
+    const socket = lastSocket();
+    socket.serverAccepts();
+    socket.close = () => {}; // this socket never answers
+    client.close(4000, 'heartbeat timeout');
+
+    expect(client.getStatus()).toBe('closed');
+    expect(client.getLastClose()).toEqual({
+      code: 4000,
+      reason: 'heartbeat timeout',
+      wasClean: false,
+    });
+    client.connect();
+    expect(FakeWebSocket.instances).toHaveLength(2);
   });
 
   it('detaches handlers from a closed socket', () => {

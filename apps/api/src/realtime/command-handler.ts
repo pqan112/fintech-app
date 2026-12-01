@@ -45,6 +45,14 @@ export class CommandHandler {
           });
         }
         return;
+      case 'PING':
+        // App-level heartbeat (Lesson 04). The requestId lets the client match it and measure RTT.
+        connection.send('PONG', { requestId: command.requestId });
+        return;
+      case 'DEBUG_DROP_CONNECTION':
+        // Debug only: no reply, no close frame. The client must notice and reconnect by itself.
+        connection.terminate();
+        return;
       default:
         // Adding a command to the shared union without handling it here is a compile error.
         assertNever(command);
