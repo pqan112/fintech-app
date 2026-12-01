@@ -14,7 +14,12 @@ Run the steps in order. Report each result faithfully. If anything fails, fix it
 5. Docs: update the lesson doc(s) under `docs/` using the template in `.claude/rules/docs.md`. Use real paths and snippets from this repo.
 6. Refresh the code graph: `.venv/Scripts/graphify update .`
 7. Memory graph (MCP `memory-graph`): add or update entities for this Lesson, the key Decisions (with why) and any Pitfalls found. Link them with relations.
-8. Tick the lesson in the "Lesson progress" checklist in CLAUDE.md and add the next lesson line.
+8. Update `docs/PLAN.md`:
+   - roadmap row: status + doc link (the commit hash is filled in at the next session)
+   - "Trạng thái hiện tại": current/next lesson
+   - "Nhật ký": a dated entry with: đã làm, quyết định quan trọng, câu hỏi của user trong buổi học, chưa làm / để sau
+   - "Ôn lại nhanh trước buổi sau": 2–3 concrete review items
+   - Questions the user asked during the lesson must also be answered in the lesson doc.
 9. Report to the user:
    - What changed (files, grouped)
    - Important implementation decisions + rejected alternatives

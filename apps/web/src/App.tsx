@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { SYMBOLS } from '@fintech/shared';
 import { fetchHealth } from './api/health';
+import { ConnectionPanel } from './features/connection/ConnectionPanel';
 
 type ApiStatus =
   { kind: 'loading' } | { kind: 'ok'; at: string } | { kind: 'error'; message: string };
@@ -24,10 +25,11 @@ export function App() {
       <h1>Fintech Realtime Lab</h1>
       <p>Symbols: {SYMBOLS.join(' · ')}</p>
       <p>
-        API: {api.kind === 'loading' && 'checking…'}
+        REST /api/health: {api.kind === 'loading' && 'checking…'}
         {api.kind === 'ok' && <span className="ok">ok ({api.at})</span>}
         {api.kind === 'error' && <span className="error">{api.message}</span>}
       </p>
+      <ConnectionPanel />
     </main>
   );
 }

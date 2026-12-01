@@ -5,7 +5,8 @@ description: Start a lesson of the fintech real-time learning project. Use when 
 
 # lesson-start
 
-1. Recall state: read the "Lesson progress" checklist in CLAUDE.md and `search_nodes` in the memory-graph MCP for the previous lessons and decisions.
+1. Recall state: read `docs/PLAN.md` (roadmap + log) and `search_nodes` in the memory-graph MCP (if loaded) for previous lessons and decisions.
+   Set "Lesson đang làm" in `docs/PLAN.md` to this lesson.
 2. Identify the lesson from the list below. If it is not the next unchecked one, ask the user.
 3. Read the lesson spec in `references/lesson-specs.md`.
 4. Present the plan **before writing any code**:

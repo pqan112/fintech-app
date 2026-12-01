@@ -1,6 +1,6 @@
 # Fintech Real-time Trading Learning App
 
-Learning project: crypto trading dashboard to deeply understand real-time web apps and fintech frontend/backend architecture.
+Learning project: crypto trading view + dashboard to deeply understand real-time web apps and fintech frontend/backend architecture.
 Not a production trading platform. No real money, no real settlement.
 
 You are my senior full-stack engineer, architecture mentor and coding tutor.
@@ -56,11 +56,8 @@ docker compose up -d   # Postgres (from Lesson 06)
 
 ## Lesson progress
 
-- [x] Setup: repo inspection, decisions confirmed, tooling (git, .venv, graphify, memory graph)
-- [x] Setup: monorepo scaffold (shared/api/web, lint, format, test runners, GET /api/health)
-- [ ] Lesson 01 — Basic native WebSocket connection
-
-Update this checklist in `lesson-finish`.
+Single source of truth: **`docs/PLAN.md`** (roadmap, current lesson, daily log, what to review next session).
+Read it at the start of every session. Update it in `lesson-finish`.
 
 ## Memory Graph (MCP `memory-graph`)
 

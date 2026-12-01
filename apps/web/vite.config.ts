@@ -13,6 +13,8 @@ export default defineConfig({
     proxy: {
       // Same-origin in dev: the browser calls /api, Vite forwards it to Nest. No CORS needed.
       '/api': 'http://localhost:4000',
+      // ws: true lets Vite forward the HTTP Upgrade handshake, then pipe frames both ways.
+      '/ws': { target: 'ws://localhost:4000', ws: true },
     },
   },
 });

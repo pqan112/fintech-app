@@ -42,4 +42,6 @@ Each doc must use this template:
 ```
 
 - Explain the actual implementation in this repo (real file paths and snippets), not generic textbook content.
+- `docs/PLAN.md` tracks progress (roadmap, log, review list). It does not use the lesson template.
+- When the user asks a question during a lesson, add the answer to that lesson doc.
 - Code lessons map onto these docs by topic. When a lesson touches an existing doc, extend that doc.
