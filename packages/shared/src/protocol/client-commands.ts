@@ -5,7 +5,7 @@ import { MarketRateSchema, MarketSymbolSchema, RequestIdSchema } from './primiti
 /**
  * Client → server commands: { type, requestId, payload }.
  *
- * No seq/timestamp here: seq orders the SERVER's event stream (Lesson 05).
+ * No seq/timestamp here: seq orders the SERVER's event streams (Lesson 05).
  * A command instead carries a requestId, which the server copies into its reply
  * (SUBSCRIBED, ECHO, ERROR...). That is request/response correlation over one socket.
  */
@@ -33,6 +33,15 @@ export const ClientCommandSchema = z.discriminatedUnion('type', [
    * (socket.terminate()), so the client sees code 1006, exactly like a real network failure.
    */
   clientCommand('DEBUG_DROP_CONNECTION', z.object({})),
+  /**
+   * Lesson 05: "I am missing frames of market:<symbol> from fromSeq on". The server answers
+   * with a replay (frames re-sent + REPLAY_COMPLETE) or, if they are gone from its buffer,
+   * with a MARKET_SNAPSHOT.
+   */
+  clientCommand(
+    'RESYNC',
+    z.object({ symbol: MarketSymbolSchema, fromSeq: z.number().int().positive() }),
+  ),
 ]);
 
 export type ClientCommand = z.infer<typeof ClientCommandSchema>;

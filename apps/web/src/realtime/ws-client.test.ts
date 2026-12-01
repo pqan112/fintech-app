@@ -5,9 +5,10 @@ import { Fake, FakeWebSocket, lastSocket } from './testing/fake-websocket';
 
 const welcome: ServerEvent = {
   type: 'WELCOME',
+  stream: 'control',
   seq: 1,
   timestamp: '2026-12-01T10:00:00.000Z',
-  payload: { clientId: 'c1', serverTime: '2026-12-01T10:00:00.000Z' },
+  payload: { clientId: 'c1', serverTime: '2026-12-01T10:00:00.000Z', epoch: 'e1' },
 };
 
 describe('WsClient', () => {

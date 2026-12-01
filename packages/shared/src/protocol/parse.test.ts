@@ -2,8 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { parseClientCommand, parseServerEvent } from './parse.js';
 
 const frame = (value: unknown) => JSON.stringify(value);
+const MARKET_TYPES = ['PRICE_UPDATE', 'TRADE_CREATED', 'ORDER_BOOK_UPDATE'];
+/** Market data goes on its symbol's stream, everything else on "control" (Lesson 05). */
 const envelope = (type: string, payload: unknown) => ({
   type,
+  stream: MARKET_TYPES.includes(type)
+    ? `market:${(payload as { symbol?: string }).symbol ?? 'BTCUSDT'}`
+    : 'control',
   seq: 1,
   timestamp: '2026-12-01T10:00:00.000Z',
   payload,
@@ -30,7 +35,11 @@ describe('parseServerEvent', () => {
 
   it('accepts every event type the server sends', () => {
     const samples = [
-      envelope('WELCOME', { clientId: 'c1', serverTime: '2026-12-01T10:00:00.000Z' }),
+      envelope('WELCOME', {
+        clientId: 'c1',
+        serverTime: '2026-12-01T10:00:00.000Z',
+        epoch: 'e1',
+      }),
       envelope('SERVER_TIME', { serverTime: '2026-12-01T10:00:00.000Z' }),
       envelope('SUBSCRIBED', { requestId: 'r1', subscriptions: ['BTCUSDT'] }),
       envelope('UNSUBSCRIBED', { requestId: 'r2', subscriptions: [] }),
@@ -51,8 +60,40 @@ describe('parseServerEvent', () => {
       envelope('SIMULATOR_STATUS', { rate: 1000, requestId: 'r4' }),
       envelope('ERROR', { code: 'INVALID_JSON', message: 'bad' }),
       envelope('PONG', { requestId: 'r5' }),
+      envelope('REPLAY_COMPLETE', { requestId: 'r6', symbol: 'BTCUSDT', fromSeq: 5, toSeq: 9 }),
+      envelope('REPLAY_COMPLETE', { requestId: 'r7', symbol: 'BTCUSDT', fromSeq: 1, toSeq: 0 }),
+      envelope('MARKET_SNAPSHOT', {
+        requestId: 'r8',
+        symbol: 'SOLUSDT',
+        seq: 42,
+        quote: { symbol: 'SOLUSDT', price: '150.01', bid: '150.00', ask: '150.02' },
+        book: { symbol: 'SOLUSDT', bids: [], asks: [] },
+      }),
+      envelope('MARKET_SNAPSHOT', {
+        requestId: 'r9',
+        symbol: 'SOLUSDT',
+        seq: 0,
+        quote: null,
+        book: null,
+      }),
     ];
     for (const sample of samples) expect(parseServerEvent(frame(sample)).ok).toBe(true);
+  });
+
+  it('rejects an event on the wrong stream (Lesson 05)', () => {
+    const price = envelope('PRICE_UPDATE', {
+      symbol: 'BTCUSDT',
+      price: '1',
+      bid: '1',
+      ask: '1',
+    });
+    expect(parseServerEvent(frame({ ...price, stream: 'control' })).ok).toBe(false);
+    expect(parseServerEvent(frame({ ...price, stream: 'market:DOGEUSDT' })).ok).toBe(false);
+    const pong = envelope('PONG', { requestId: 'r1' });
+    expect(parseServerEvent(frame({ ...pong, stream: 'market:BTCUSDT' })).ok).toBe(false);
+    const noStream: Partial<typeof pong> = { ...pong };
+    delete noStream.stream;
+    expect(parseServerEvent(frame(noStream)).ok).toBe(false);
   });
 
   it('rejects a price sent as a JSON number (float)', () => {
@@ -164,6 +205,18 @@ describe('parseClientCommand', () => {
         value: { type, requestId: 'r1', payload: {} },
       });
     }
+  });
+
+  it('accepts RESYNC only with a positive integer fromSeq (Lesson 05)', () => {
+    const resync = (fromSeq: unknown) =>
+      parseClientCommand(
+        frame({ type: 'RESYNC', requestId: 'rs', payload: { symbol: 'ETHUSDT', fromSeq } }),
+      );
+    expect(resync(103)).toEqual({
+      ok: true,
+      value: { type: 'RESYNC', requestId: 'rs', payload: { symbol: 'ETHUSDT', fromSeq: 103 } },
+    });
+    for (const bad of [0, -1, 1.5, '103', null]) expect(resync(bad).ok).toBe(false);
   });
 
   it('rejects a PONG without requestId (the client could not match it to its PING)', () => {

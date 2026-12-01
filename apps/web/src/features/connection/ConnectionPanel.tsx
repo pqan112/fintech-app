@@ -38,7 +38,7 @@ export function ConnectionPanel() {
       </p>
       <p className="muted">
         clientId: {c.clientId ?? '—'} · server-time: {c.serverTime ?? '—'} · events: {c.received} ·
-        last seq: {c.lastSeq ?? '—'} · rejected: {c.invalid} · msg/s: {c.msgPerSec}
+        last control seq: {c.lastControlSeq ?? '—'} · rejected: {c.invalid} · msg/s: {c.msgPerSec}
       </p>
 
       <div className="row">
@@ -69,6 +69,51 @@ export function ConnectionPanel() {
           kill the socket (1006) · go silent until the heartbeat notices
         </span>
       </div>
+
+      <h3>Sequence &amp; recovery (Lesson 05)</h3>
+      <div className="row">
+        <button onClick={() => c.toggleFault('drop')} aria-pressed={c.faults.drop}>
+          {c.faults.drop ? 'Stop dropping' : 'Drop Messages'}
+        </button>
+        <button onClick={() => c.toggleFault('delay')} aria-pressed={c.faults.delay}>
+          {c.faults.delay ? 'Stop delaying' : 'Delay Messages'}
+        </button>
+        <span className="muted">
+          drop 5% of market frames · hold 10% for 0–500 ms (reorder) · dropped:{' '}
+          {c.faultStats.dropped} · delayed: {c.faultStats.delayed}
+        </span>
+      </div>
+      <p className="muted">
+        gaps: {c.sync?.gaps ?? 0} · duplicates ignored: {c.sync?.duplicates ?? 0} · replays:{' '}
+        {c.sync?.replays ?? 0} · snapshots: {c.sync?.snapshots ?? 0}
+      </p>
+      <table className="market">
+        <thead>
+          <tr>
+            <th>Stream</th>
+            <th>Status</th>
+            <th>Last seq</th>
+            <th>Held</th>
+          </tr>
+        </thead>
+        <tbody>
+          {SYMBOLS.map((symbol) => {
+            const s = c.sync?.streams[symbol];
+            return (
+              <tr key={symbol}>
+                <td>market:{symbol}</td>
+                <td>
+                  <span className={s?.status === 'RECOVERING' ? 'error' : ''}>
+                    {s?.status ?? '—'}
+                  </span>
+                </td>
+                <td>{s?.lastSeq ?? '—'}</td>
+                <td>{s?.pending ?? 0}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
 
       <h3>Simulator rate (global, all clients)</h3>
       <div className="row">

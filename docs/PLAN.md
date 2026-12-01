@@ -5,8 +5,8 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Trạng thái hiện tại
 
-- **Lesson đang làm:** — (04 xong, chờ commit)
-- **Lesson tiếp theo:** 05 — Sequence numbers + gap detection + replay
+- **Lesson đang làm:** — (05 xong, chờ commit)
+- **Lesson tiếp theo:** 06 — REST snapshot + WS incremental (Postgres + Prisma)
 - **Chạy app:** `pnpm dev` → web http://localhost:5173, api http://localhost:4000/api, ws ws://localhost:4000/ws
 
 ## Roadmap
@@ -17,8 +17,8 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 | 01  | Native WebSocket cơ bản                                        | ✅ done              | [L01](lessons/lesson-01-websocket-basics.md) · [01](fintech/01-websocket-basics.md)                                              | `3546612` |
 | 02  | Typed message protocol + market events                         | ✅ done              | [L02](lessons/lesson-02-message-protocol.md) · [02](fintech/02-message-protocol.md)                                              | `c56ac99` |
 | 03  | Mock market-data engine + live price                           | ✅ done              | [L03](lessons/lesson-03-mock-market-engine.md) · [07](fintech/07-websocket-performance.md), [02](fintech/02-message-protocol.md) | `59d0a11` |
-| 04  | Connection lifecycle + reconnect + backoff + jitter            | ✅ done (chờ commit) | [L04](lessons/lesson-04-reconnect.md) · [03](fintech/03-reconnection.md)                                                         |           |
-| 05  | Sequence numbers + gap detection + replay                      | ⬜ todo              | 04-sequence-and-replay                                                                                                           |           |
+| 04  | Connection lifecycle + reconnect + backoff + jitter            | ✅ done              | [L04](lessons/lesson-04-reconnect.md) · [03](fintech/03-reconnection.md)                                                         | `0e2392d` |
+| 05  | Sequence numbers + gap detection + replay                      | ✅ done (chờ commit) | [L05](lessons/lesson-05-sequence-replay.md) · [04](fintech/04-sequence-and-replay.md)                                            |           |
 | 06  | REST snapshot + WS incremental (Postgres + Prisma)             | ⬜ todo              | 05-rest-websocket-sync                                                                                                           |           |
 | 07  | Zustand + external store + useSyncExternalStore                | ⬜ todo              | 08-react-external-store                                                                                                          |           |
 | 08  | Server-driven UI                                               | ⬜ todo              | 06-dynamic-ui                                                                                                                    |           |
@@ -30,6 +30,34 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 | 14  | Production considerations + final review                       | ⬜ todo              | 11-production-considerations                                                                                                     |           |
 
 ## Nhật ký
+
+### 2026-12-01 — Lesson 05
+
+**Đã làm**
+
+- Shared: envelope có `stream` (`control` | `market:<SYMBOL>`), command `RESYNC`, event `REPLAY_COMPLETE` / `MARKET_SNAPSHOT`, `WELCOME.epoch`.
+- Api: `RingBuffer`, `MarketStream` (seq theo symbol, buffer 2000, last-value cache). Publisher đánh số + serialize một lần, `resync()` trả replay hoặc snapshot. `ClientConnection.send` chỉ nhận control event, thêm `sendFrame`.
+- Web: `SequenceTracker`, `StreamSync` (LIVE/RECOVERING, pending, RESYNC, epoch), `FaultInjector` (Drop 5% / Delay 10% ≤ 500 ms). Panel có nút, bộ đếm, bảng stream.
+- Test: shared 25, api 56, web 49. Smoke ở 1000 msg/s: ngắt 1 s → replay 1023..1425; ngắt 9 s → snapshot seq 4736.
+
+**Quyết định quan trọng**
+
+- seq theo stream: control theo connection, market toàn cục theo symbol. Replay được qua các socket (user chọn).
+- Fault injection ở client, chỉ đụng frame market (user chọn).
+- Buffer 2000 frame / symbol ≈ 6 s ở 1000 msg/s (user chọn).
+- Replay trả `null` thay vì replay thiếu. Snapshot cũ (requestId lạ) không bao giờ được áp dụng.
+- Epoch trong WELCOME: server restart thì client reset seq.
+- Snapshot tạm qua WS. Lesson 06 chuyển sang REST.
+
+**Câu hỏi của user trong buổi học**
+
+- (không có)
+
+**Chưa làm / để sau**
+
+- REST snapshot + Postgres (Lesson 06). Lịch sử trade bị mất khi rơi vào nhánh snapshot (Lesson 12).
+- Replay 2000 frame áp dụng từng frame một, có thể làm UI giật (Lesson 09 batching).
+- Seq cho order/transaction event (Lesson 06+).
 
 ### 2026-12-01 — Lesson 04
 
@@ -148,6 +176,6 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Ôn lại nhanh trước buổi sau
 
-1. Vẽ lại state machine 5 trạng thái và giải thích vì sao RESYNCING khác CONNECTED ([fintech/03](fintech/03-reconnection.md), "Core concept").
-2. Làm bài tập 4 và 5 trong doc 03: chuyển reset `attempt` sang `onOpen`, xoá `closingOnPurpose`, xem test nào fail.
-3. Trả lời câu interview 1, 2, 6 của doc 03 mà không nhìn doc.
+1. Tự vẽ lại luồng 101, 102, 104, 103, 105 qua `StreamSync`: frame nào apply, frame nào giữ, frame nào bỏ ([fintech/04](fintech/04-sequence-and-replay.md), "Core concept").
+2. Làm bài tập 1 và 4 trong doc 04 (RESYNC cho mọi frame; bỏ nhánh epoch rồi restart api).
+3. Trả lời câu interview 2, 4, 5 của doc 04 mà không nhìn doc.

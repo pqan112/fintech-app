@@ -1,4 +1,5 @@
 export * from './primitives.js';
+export * from './streams.js';
 export * from './server-events.js';
 export * from './client-commands.js';
 export * from './parse.js';

@@ -15,6 +15,14 @@ import {
   type ConnectionSnapshot,
   type ConnectionState,
 } from './connection-manager';
+import {
+  DELAY_FAULT,
+  DROP_FAULT,
+  FaultInjector,
+  NO_FAULTS,
+  type FaultStats,
+} from './fault-injector';
+import { StreamSync, type SyncNotice, type SyncStats } from './stream-sync';
 import { WsClient } from './ws-client';
 import { wsUrl } from './ws-url';
 
@@ -44,9 +52,38 @@ const BAD_FRAMES: Record<BadFrameKind, string> = {
 };
 
 const MAX_LOG = 20;
+/** Sync/fault counters are copied into React state this often, not once per frame. */
+const STATS_INTERVAL_MS = 250;
+
+/** Debug controls of Lesson 05. */
+export interface FaultToggles {
+  drop: boolean;
+  delay: boolean;
+}
+
+function describeNotice(n: SyncNotice): string {
+  switch (n.kind) {
+    case 'gap':
+      return `market:${n.symbol} Expected ${n.expected}, Received ${n.received}, GAP DETECTED → RESYNC from ${n.expected}${n.requestId ? ` (${n.requestId})` : ''}`;
+    case 'duplicate':
+      return `market:${n.symbol} seq ${n.received} already applied (expected ${n.expected}): duplicate ignored`;
+    case 'replayed':
+      return `market:${n.symbol} REPLAYED ${n.fromSeq}..${n.toSeq}: stream LIVE again`;
+    case 'snapshot':
+      return `market:${n.symbol} buffer too old → SNAPSHOT at seq ${n.seq}: stream LIVE again`;
+    case 'epoch-changed':
+      return 'server epoch changed (restart): every stream seq reset';
+    case 'pending-overflow':
+      return `market:${n.symbol} too many held frames, dropped them (recovery continues)`;
+    default:
+      return assertNever(n);
+  }
+}
 
 /**
  * Bridges WsClient (plain TS) to React.
+ *
+ *   WsClient → ConnectionManager → FaultInjector (debug) → StreamSync (seq, Lesson 05) → this hook
  *
  * Still useState per message, ON PURPOSE. At 1 or 10 msg/s it is fine; at 500-1000 msg/s
  * (Lesson 03 rate selector) you can watch it struggle. That pain is the motivation for
@@ -60,7 +97,12 @@ export function useConnection() {
   const [serverTime, setServerTime] = useState<string | null>(null);
   const [received, setReceived] = useState(0);
   const [invalid, setInvalid] = useState(0);
-  const [lastSeq, setLastSeq] = useState<number | null>(null);
+  /** Last seq of the per-connection "control" stream. Market streams are in `sync`. */
+  const [lastControlSeq, setLastControlSeq] = useState<number | null>(null);
+  const [sync, setSync] = useState<SyncStats | null>(null);
+  const [faultStats, setFaultStats] = useState<FaultStats>({ dropped: 0, delayed: 0 });
+  const [faults, setFaults] = useState<FaultToggles>({ drop: false, delay: false });
+  const faultsRef = useRef<FaultInjector | null>(null);
   const [subscriptions, setSubscriptions] = useState<MarketSymbol[]>([]);
   const [market, setMarket] = useState<Partial<Record<MarketSymbol, MarketRow>>>({});
   const [log, setLog] = useState<LogEntry[]>([]);
@@ -77,6 +119,10 @@ export function useConnection() {
   useEffect(() => {
     const manager = new ConnectionManager(new WsClient(wsUrl()));
     managerRef.current = manager;
+    // Lesson 05 pipeline. StreamSync sends RESYNC through the manager (requestId included).
+    const streamSync = new StreamSync((command) => manager.send(command));
+    const injector = new FaultInjector((event) => streamSync.handle(event));
+    faultsRef.current = injector;
 
     let previous: ConnectionState = manager.getSnapshot().state;
     let previousClose = manager.getSnapshot().lastClose;
@@ -90,7 +136,11 @@ export function useConnection() {
       if (snap.state === previous) return;
       previous = snap.state;
       // Server-side subscriptions die with the socket. RESYNCING asks for them again.
-      if (snap.state === 'RECONNECTING' || snap.state === 'DISCONNECTED') setSubscriptions([]);
+      if (snap.state === 'RECONNECTING' || snap.state === 'DISCONNECTED') {
+        setSubscriptions([]);
+        // Held frames and RESYNC requests died with the socket. lastSeq is kept on purpose.
+        streamSync.connectionLost();
+      }
       append(
         'system',
         snap.state === 'RECONNECTING' && snap.nextRetryInMs !== null
@@ -103,11 +153,25 @@ export function useConnection() {
       setMsgPerSec(framesThisSecond.current);
       framesThisSecond.current = 0;
     }, 1000);
+    const statsTimer = setInterval(() => {
+      setSync(streamSync.getStats());
+      setFaultStats(injector.getStats());
+    }, STATS_INTERVAL_MS);
 
-    const offEvent = manager.onEvent((event: ServerEvent) => {
+    // Network side: count every frame the socket delivered, then hand it to the debug faults.
+    const offRaw = manager.onEvent((event: ServerEvent) => {
       framesThisSecond.current += 1;
       setReceived((n) => n + 1);
-      setLastSeq(event.seq);
+      injector.handle(event);
+    });
+
+    const offNotice = streamSync.onNotice((notice) =>
+      append(notice.kind === 'duplicate' ? 'system' : 'error', describeNotice(notice)),
+    );
+
+    // App side: only frames StreamSync let through (in order, no duplicates).
+    const offEvent = streamSync.onEvent((event: ServerEvent) => {
+      if (event.stream === 'control') setLastControlSeq(event.seq);
       // Exhaustive switch: no casts, the payload type follows from event.type.
       switch (event.type) {
         case 'WELCOME':
@@ -154,6 +218,22 @@ export function useConnection() {
             `#${event.seq} SIMULATOR_STATUS rate=${event.payload.rate}${event.payload.requestId ? ` (${event.payload.requestId})` : ''}`,
           );
           break;
+        case 'MARKET_SNAPSHOT': {
+          // Replace, do not merge: the snapshot IS the state up to snapshot.seq.
+          const { symbol, quote, book } = event.payload;
+          setMarket((prev) => ({
+            ...prev,
+            [symbol]: {
+              ...prev[symbol],
+              ...(quote ? { quote } : {}),
+              ...(book ? { book } : {}),
+            },
+          }));
+          break;
+        }
+        case 'REPLAY_COMPLETE':
+          // Logged by StreamSync's notice (it knows whether the reply was current).
+          break;
         case 'PONG':
           // Heartbeat: handled by ConnectionManager (RTT). Not logged, every 5 s would flood the log.
           break;
@@ -180,8 +260,13 @@ export function useConnection() {
     // a socket for a component that no longer exists.
     return () => {
       clearInterval(rateMeter);
+      clearInterval(statsTimer);
       offState();
+      offRaw();
+      offNotice();
       offEvent();
+      injector.dispose();
+      faultsRef.current = null;
       offInvalid();
       manager.dispose();
       managerRef.current = null;
@@ -221,6 +306,24 @@ export function useConnection() {
     managerRef.current?.freeze();
     append('system', 'socket frozen: incoming frames are dropped (simulated half-open)');
   }, [append]);
+  const toggleFault = useCallback(
+    (kind: keyof FaultToggles) => {
+      const injector = faultsRef.current;
+      if (!injector) return;
+      const on =
+        kind === 'drop'
+          ? injector.getSettings().dropRate === 0
+          : injector.getSettings().delayRate === 0;
+      if (kind === 'drop') injector.configure(on ? DROP_FAULT : { dropRate: NO_FAULTS.dropRate });
+      else
+        injector.configure(
+          on ? DELAY_FAULT : { delayRate: NO_FAULTS.delayRate, delayMaxMs: NO_FAULTS.delayMaxMs },
+        );
+      setFaults((prev) => ({ ...prev, [kind]: on }));
+      append('system', `${kind === 'drop' ? 'Drop' : 'Delay'} Messages ${on ? 'ON' : 'OFF'}`);
+    },
+    [append],
+  );
   const sendEcho = useCallback((text: string) => send({ type: 'ECHO', payload: { text } }), [send]);
   const toggleSubscription = useCallback(
     (symbol: MarketSymbol, on: boolean) =>
@@ -251,7 +354,10 @@ export function useConnection() {
     serverTime,
     received,
     invalid,
-    lastSeq,
+    lastControlSeq,
+    sync,
+    faults,
+    faultStats,
     subscriptions,
     market,
     rate,
@@ -266,5 +372,6 @@ export function useConnection() {
     toggleSubscription,
     setRate,
     sendBadFrame,
+    toggleFault,
   };
 }

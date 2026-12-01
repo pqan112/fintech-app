@@ -1,6 +1,6 @@
 # Reconnection: connection lifecycle, backoff, jitter, heartbeat
 
-> Lesson 04 viết toàn bộ doc này. Lesson 05 sẽ thêm phần replay theo seq vào RESYNCING.
+> Lesson 04 viết toàn bộ doc này. Phần khôi phục dữ liệu sau reconnect (replay theo seq) nằm ở [04-sequence-and-replay](04-sequence-and-replay.md) (Lesson 05).
 
 ## Thuật ngữ (đọc trước)
 

@@ -3,6 +3,7 @@ import { SYMBOLS, assertNever, type ClientCommand } from '@fintech/shared';
 import { MARKET_DATA_PROVIDER, type MarketDataProvider } from '../market/market-data-provider.js';
 import type { ClientConnection } from './client-connection.js';
 import { ConnectionRegistry } from './connection-registry.js';
+import { MarketEventPublisher } from './market-event-publisher.js';
 
 /**
  * Business side of the protocol: what each (already validated) command does.
@@ -13,6 +14,7 @@ export class CommandHandler {
   constructor(
     @Inject(MARKET_DATA_PROVIDER) private readonly provider: MarketDataProvider,
     private readonly registry: ConnectionRegistry,
+    private readonly publisher: MarketEventPublisher,
   ) {}
 
   handle(connection: ClientConnection, command: ClientCommand): void {
@@ -52,6 +54,15 @@ export class CommandHandler {
       case 'DEBUG_DROP_CONNECTION':
         // Debug only: no reply, no close frame. The client must notice and reconnect by itself.
         connection.terminate();
+        return;
+      case 'RESYNC':
+        // Lesson 05: replay from the buffer if possible, otherwise a snapshot.
+        this.publisher.resync(
+          connection,
+          command.payload.symbol,
+          command.payload.fromSeq,
+          command.requestId,
+        );
         return;
       default:
         // Adding a command to the shared union without handling it here is a compile error.

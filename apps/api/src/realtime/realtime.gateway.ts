@@ -13,6 +13,7 @@ import type { WebSocket } from 'ws';
 import { MARKET_DATA_PROVIDER, type MarketDataProvider } from '../market/market-data-provider.js';
 import { CommandHandler } from './command-handler.js';
 import { ConnectionRegistry } from './connection-registry.js';
+import { MarketEventPublisher } from './market-event-publisher.js';
 import { RAW_FRAME } from './ws-adapter.js';
 
 export const SERVER_TIME_INTERVAL_MS = 1000;
@@ -40,6 +41,7 @@ export class RealtimeGateway
     private readonly registry: ConnectionRegistry,
     private readonly commands: CommandHandler,
     @Inject(MARKET_DATA_PROVIDER) private readonly market: MarketDataProvider,
+    private readonly publisher: MarketEventPublisher,
   ) {}
 
   afterInit(): void {
@@ -53,7 +55,12 @@ export class RealtimeGateway
   handleConnection(socket: WebSocket): void {
     const connection = this.registry.add(socket);
     this.logger.log(`connected ${connection.id} (open: ${this.registry.size})`);
-    connection.send('WELCOME', { clientId: connection.id, serverTime: new Date().toISOString() });
+    connection.send('WELCOME', {
+      clientId: connection.id,
+      serverTime: new Date().toISOString(),
+      // Lesson 05: lets the client notice a server restart (market seq restarted at 1).
+      epoch: this.publisher.epoch,
+    });
     // New clients learn the current simulator rate without asking.
     connection.send('SIMULATOR_STATUS', { rate: this.market.rate });
   }

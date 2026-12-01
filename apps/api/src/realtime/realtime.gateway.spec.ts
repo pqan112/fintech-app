@@ -183,12 +183,9 @@ describe('RealtimeGateway', () => {
     expect(unack.payload.subscriptions).toEqual([]);
 
     // Wait several engine ticks: nothing market-related may arrive after the ack.
+    // (Position in arrival order, not seq: market seq and control seq are different counters.)
     await new Promise((r) => setTimeout(r, 300));
-    const after = all.filter(
-      (e) =>
-        e.seq > unack.seq &&
-        (e.type === 'PRICE_UPDATE' || e.type === 'TRADE_CREATED' || e.type === 'ORDER_BOOK_UPDATE'),
-    );
+    const after = all.slice(all.indexOf(unack) + 1).filter((e) => e.stream !== 'control');
     expect(after).toEqual([]);
   }, 5000);
 
@@ -210,13 +207,91 @@ describe('RealtimeGateway', () => {
     expect(ev.wasClean).toBe(false);
   });
 
-  it('numbers frames with seq 1, 2, 3, ... per connection', async () => {
+  it('numbers control frames with seq 1, 2, 3, ... per connection', async () => {
     const { send, next, all } = await connect();
     await next('WELCOME');
     send({ type: 'ECHO', requestId: 'a', payload: { text: '1' } });
     send({ type: 'ECHO', requestId: 'b', payload: { text: '2' } });
     await next('ECHO', (e) => e.payload.requestId === 'b');
-    const seqs = all.map((e) => e.seq);
+    const seqs = all.filter((e) => e.stream === 'control').map((e) => e.seq);
     expect(seqs).toEqual(seqs.map((_, i) => i + 1));
+  });
+
+  describe('Lesson 05: market streams, replay, snapshot', () => {
+    /** Subscribes at 1000 msg/s and waits for `count` frames of market:<symbol>. */
+    async function subscribed(symbol: 'BTCUSDT' | 'ETHUSDT', count: number) {
+      const client = await connect();
+      client.send({ type: 'SET_RATE', requestId: 'fast', payload: { rate: 1000 } });
+      client.send({ type: 'SUBSCRIBE', requestId: 'sub', payload: { symbols: [symbol] } });
+      await client.next('SUBSCRIBED');
+      while (client.all.filter((e) => e.stream === `market:${symbol}`).length < count) {
+        await client.next('PRICE_UPDATE');
+      }
+      return client;
+    }
+
+    it('WELCOME carries the server epoch, the same for every client', async () => {
+      const a = await connect();
+      const b = await connect();
+      const [wa, wb] = await Promise.all([a.next('WELCOME'), b.next('WELCOME')]);
+      expect(wa.payload.epoch).toEqual(expect.any(String));
+      expect(wa.payload.epoch).toBe(wb.payload.epoch);
+    });
+
+    it('numbers market frames per symbol stream, without holes', async () => {
+      const { all } = await subscribed('ETHUSDT', 10);
+      const seqs = all.filter((e) => e.stream === 'market:ETHUSDT').map((e) => e.seq);
+      expect(seqs.length).toBeGreaterThanOrEqual(10);
+      expect(seqs).toEqual(seqs.map((_, i) => seqs[0]! + i));
+    }, 5000);
+
+    it('gives the same event the same seq on every connection (global stream seq)', async () => {
+      const a = await subscribed('BTCUSDT', 1);
+      const b = await subscribed('BTCUSDT', 1);
+      await new Promise((r) => setTimeout(r, 200));
+      const key = (e: ServerEvent) => `${e.seq}|${e.type}|${JSON.stringify(e.payload)}`;
+      const btc = (all: ServerEvent[]) => all.filter((e) => e.stream === 'market:BTCUSDT').map(key);
+      const inB = new Set(btc(b.all));
+      const common = btc(a.all).filter((k) => inB.has(k));
+      expect(common.length).toBeGreaterThan(0);
+    }, 5000);
+
+    it('RESYNC within the buffer re-sends the frames (same seq, same bytes), then REPLAY_COMPLETE', async () => {
+      const { send, next, all } = await subscribed('ETHUSDT', 5);
+      const firstSeq = all.find((e) => e.stream === 'market:ETHUSDT')!.seq;
+
+      send({
+        type: 'RESYNC',
+        requestId: 'rs-1',
+        payload: { symbol: 'ETHUSDT', fromSeq: firstSeq },
+      });
+      const done = await next('REPLAY_COMPLETE');
+      expect(done.payload).toMatchObject({
+        requestId: 'rs-1',
+        symbol: 'ETHUSDT',
+        fromSeq: firstSeq,
+      });
+
+      // Every seq in [firstSeq, toSeq] arrived twice: live, then replayed. Identical copies.
+      const upToDone = all.slice(0, all.indexOf(done));
+      for (let seq = firstSeq; seq <= done.payload.toSeq; seq++) {
+        const copies = upToDone.filter((e) => e.stream === 'market:ETHUSDT' && e.seq === seq);
+        expect(copies).toHaveLength(2);
+        expect(copies[1]).toEqual(copies[0]);
+      }
+    }, 5000);
+
+    it('RESYNC outside the buffer answers MARKET_SNAPSHOT with the seq it is valid up to', async () => {
+      const { send, next } = await subscribed('ETHUSDT', 5);
+      send({
+        type: 'RESYNC',
+        requestId: 'rs-2',
+        payload: { symbol: 'ETHUSDT', fromSeq: 10_000_000 },
+      });
+      const snapshot = await next('MARKET_SNAPSHOT');
+      expect(snapshot.payload).toMatchObject({ requestId: 'rs-2', symbol: 'ETHUSDT' });
+      expect(snapshot.payload.seq).toBeGreaterThanOrEqual(5);
+      expect(snapshot.payload.quote?.symbol).toBe('ETHUSDT');
+    }, 5000);
   });
 });

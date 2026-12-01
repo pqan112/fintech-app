@@ -1,6 +1,6 @@
 # Lesson 04 — Connection lifecycle + reconnect + backoff + jitter
 
-- **Commit:** (chờ commit)
+- **Commit:** `0e2392d`
 - **Kiến thức:** [fintech/03-reconnection](../fintech/03-reconnection.md)
 
 ## Mục tiêu

@@ -10,7 +10,13 @@ import { Fake, FakeWebSocket, lastSocket } from './testing/fake-websocket';
 
 const at = '2026-12-01T10:00:00.000Z';
 let seq = 0;
-const event = (type: string, payload: unknown) => ({ type, seq: ++seq, timestamp: at, payload });
+const event = (type: string, payload: unknown) => ({
+  type,
+  stream: 'control',
+  seq: ++seq,
+  timestamp: at,
+  payload,
+});
 
 /** random() = 0.5 → delay is exactly half the ceiling: 250, 500, 1000, 2000 ... */
 function setup() {
