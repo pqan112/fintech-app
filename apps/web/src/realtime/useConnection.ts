@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   assertNever,
   type ClientCommand,
+  type MarketRate,
   type MarketSymbol,
+  type OrderBookUpdate,
   type PriceUpdate,
   type ServerEvent,
   type TradeCreated,
@@ -20,6 +22,7 @@ export interface LogEntry {
 export interface MarketRow {
   quote?: PriceUpdate;
   lastTrade?: TradeCreated;
+  book?: OrderBookUpdate;
 }
 
 /** Debug buttons: three ways to break the protocol on purpose. */
@@ -46,8 +49,9 @@ type CommandInput = ClientCommand extends infer C
 /**
  * Bridges WsClient (plain TS) to React.
  *
- * Still useState, on purpose: the Lesson 02 stub feed sends a few msg/s. This does NOT scale
- * (one setState per message); Lesson 07 moves this into an external store.
+ * Still useState per message, ON PURPOSE. At 1 or 10 msg/s it is fine; at 500-1000 msg/s
+ * (Lesson 03 rate selector) you can watch it struggle. That pain is the motivation for
+ * Lesson 07 (external store) and Lesson 09 (batching / coalescing).
  */
 export function useConnection() {
   const clientRef = useRef<WsClient | null>(null);
@@ -63,6 +67,10 @@ export function useConnection() {
   const [subscriptions, setSubscriptions] = useState<MarketSymbol[]>([]);
   const [market, setMarket] = useState<Partial<Record<MarketSymbol, MarketRow>>>({});
   const [log, setLog] = useState<LogEntry[]>([]);
+  const [rate, setRateState] = useState<MarketRate | null>(null);
+  /** Network frequency, measured: frames counted in a ref, published once per second. */
+  const [msgPerSec, setMsgPerSec] = useState(0);
+  const framesThisSecond = useRef(0);
 
   const append = useCallback((direction: LogEntry['direction'], text: string) => {
     const entry = { id: nextLogId.current++, direction, text, at: new Date().toLocaleTimeString() };
@@ -84,7 +92,13 @@ export function useConnection() {
       }
     });
 
+    const rateMeter = setInterval(() => {
+      setMsgPerSec(framesThisSecond.current);
+      framesThisSecond.current = 0;
+    }, 1000);
+
     const offEvent = client.onEvent((event: ServerEvent) => {
+      framesThisSecond.current += 1;
       setReceived((n) => n + 1);
       setLastSeq(event.seq);
       // Exhaustive switch: no casts, the payload type follows from event.type.
@@ -121,6 +135,18 @@ export function useConnection() {
           }));
           break;
         }
+        case 'ORDER_BOOK_UPDATE': {
+          const book = event.payload;
+          setMarket((prev) => ({ ...prev, [book.symbol]: { ...prev[book.symbol], book } }));
+          break;
+        }
+        case 'SIMULATOR_STATUS':
+          setRateState(event.payload.rate);
+          append(
+            'in',
+            `#${event.seq} SIMULATOR_STATUS rate=${event.payload.rate}${event.payload.requestId ? ` (${event.payload.requestId})` : ''}`,
+          );
+          break;
         case 'ERROR':
           append(
             'error',
@@ -141,6 +167,7 @@ export function useConnection() {
 
     // Cleanup runs on unmount AND in StrictMode's dev double-mount.
     return () => {
+      clearInterval(rateMeter);
       offStatus();
       offEvent();
       offInvalid();
@@ -174,6 +201,10 @@ export function useConnection() {
       send({ type: on ? 'SUBSCRIBE' : 'UNSUBSCRIBE', payload: { symbols: [symbol] } }),
     [send],
   );
+  const setRate = useCallback(
+    (next: MarketRate) => send({ type: 'SET_RATE', payload: { rate: next } }),
+    [send],
+  );
   const sendBadFrame = useCallback(
     (kind: BadFrameKind) => {
       try {
@@ -196,11 +227,14 @@ export function useConnection() {
     lastSeq,
     subscriptions,
     market,
+    rate,
+    msgPerSec,
     log,
     connect,
     disconnect,
     sendEcho,
     toggleSubscription,
+    setRate,
     sendBadFrame,
   };
 }

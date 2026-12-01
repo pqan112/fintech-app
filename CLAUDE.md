@@ -47,7 +47,7 @@ docker compose up -d   # Postgres (from Lesson 06)
 | `.claude/rules/realtime-protocol.md` | message protocol, connection lifecycle, seq + replay       |
 | `.claude/rules/frontend.md`          | React state, performance, rAF (scoped to `apps/web/**`)    |
 | `.claude/rules/backend.md`           | mock engine, domain, persistence (scoped to `apps/api/**`) |
-| `.claude/rules/docs.md`              | lesson doc format (scoped to `docs/**`)                    |
+| `.claude/rules/docs.md`              | docs layout: `docs/lessons/` + `docs/fintech/` (`docs/**`) |
 
 | Skill           | Use                                                                                      |
 | --------------- | ---------------------------------------------------------------------------------------- |

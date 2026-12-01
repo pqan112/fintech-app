@@ -1,4 +1,4 @@
-import { Logger, type OnModuleDestroy } from '@nestjs/common';
+import { Inject, Logger, type OnModuleDestroy } from '@nestjs/common';
 import {
   ConnectedSocket,
   MessageBody,
@@ -10,6 +10,7 @@ import {
 } from '@nestjs/websockets';
 import { parseClientCommand } from '@fintech/shared';
 import type { WebSocket } from 'ws';
+import { MARKET_DATA_PROVIDER, type MarketDataProvider } from '../market/market-data-provider.js';
 import { CommandHandler } from './command-handler.js';
 import { ConnectionRegistry } from './connection-registry.js';
 import { RAW_FRAME } from './ws-adapter.js';
@@ -35,6 +36,7 @@ export class RealtimeGateway
   constructor(
     private readonly registry: ConnectionRegistry,
     private readonly commands: CommandHandler,
+    @Inject(MARKET_DATA_PROVIDER) private readonly market: MarketDataProvider,
   ) {}
 
   afterInit(): void {
@@ -46,6 +48,8 @@ export class RealtimeGateway
     const connection = this.registry.add(socket);
     this.logger.log(`connected ${connection.id} (open: ${this.registry.size})`);
     connection.send('WELCOME', { clientId: connection.id, serverTime: new Date().toISOString() });
+    // New clients learn the current simulator rate without asking.
+    connection.send('SIMULATOR_STATUS', { rate: this.market.rate });
   }
 
   handleDisconnect(socket: WebSocket): void {

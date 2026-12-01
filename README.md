@@ -8,7 +8,7 @@ Learning project: a crypto trading dashboard used to study real-time web archite
 apps/web         React + Vite (http://localhost:5173)
 apps/api         NestJS (http://localhost:4000/api)
 packages/shared  contracts shared by web and api
-docs/            lesson notes
+docs/            PLAN.md, lessons/ (per lesson), fintech/ (per topic)
 ```
 
 ## Requirements

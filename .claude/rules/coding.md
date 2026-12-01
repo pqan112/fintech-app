@@ -19,7 +19,7 @@ apps/
   api/        NestJS
 packages/
   shared/     WebSocket event contracts + shared domain types
-docs/         lesson documentation
+docs/         PLAN.md, lessons/ (one per lesson), fintech/ (topic knowledge)
 ```
 
 Keep the monorepo simple. Do not create unnecessary packages.

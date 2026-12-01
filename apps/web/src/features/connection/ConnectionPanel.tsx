@@ -1,10 +1,12 @@
 import { useState, type FormEvent } from 'react';
-import { SYMBOLS } from '@fintech/shared';
+import { MARKET_RATES, SYMBOLS, type MarketSymbol } from '@fintech/shared';
 import { useConnection } from '../../realtime/useConnection';
+import { OrderBookTable } from '../market/OrderBookTable';
 
 export function ConnectionPanel() {
   const c = useConnection();
   const [text, setText] = useState('hello');
+  const [bookSymbol, setBookSymbol] = useState<MarketSymbol>('BTCUSDT');
   const open = c.status === 'open';
 
   const onSubmit = (e: FormEvent) => {
@@ -26,7 +28,7 @@ export function ConnectionPanel() {
       </p>
       <p className="muted">
         clientId: {c.clientId ?? '—'} · server-time: {c.serverTime ?? '—'} · events: {c.received} ·
-        last seq: {c.lastSeq ?? '—'} · rejected: {c.invalid}
+        last seq: {c.lastSeq ?? '—'} · rejected: {c.invalid} · msg/s: {c.msgPerSec}
       </p>
 
       <div className="row">
@@ -44,7 +46,17 @@ export function ConnectionPanel() {
         </form>
       </div>
 
-      <h3>Market (stub feed, 1 tick/s)</h3>
+      <h3>Simulator rate (global, all clients)</h3>
+      <div className="row">
+        {MARKET_RATES.map((r) => (
+          <button key={r} onClick={() => c.setRate(r)} disabled={!open || c.rate === r}>
+            {r} msg/s
+          </button>
+        ))}
+        <span className="muted">current: {c.rate ?? '—'}</span>
+      </div>
+
+      <h3>Market</h3>
       <table className="market">
         <thead>
           <tr>
@@ -84,6 +96,16 @@ export function ConnectionPanel() {
           })}
         </tbody>
       </table>
+
+      <h3>
+        Order book{' '}
+        <select value={bookSymbol} onChange={(e) => setBookSymbol(e.target.value as MarketSymbol)}>
+          {SYMBOLS.map((s) => (
+            <option key={s}>{s}</option>
+          ))}
+        </select>
+      </h3>
+      <OrderBookTable book={c.market[bookSymbol]?.book} />
 
       <h3>Debug: send a bad frame</h3>
       <div className="row">

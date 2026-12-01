@@ -3,9 +3,18 @@ paths:
   - 'docs/**'
 ---
 
-# Lesson documentation
+# Documentation
 
-Files: `docs/01-websocket-basics.md` … `docs/11-production-considerations.md`:
+Docs live in two folders. Lesson numbers (01–14, code order) and topic numbers (01–11) are different sequences, so they are kept apart.
+
+| Folder          | One file per | Numbered by    | Content                                                            |
+| --------------- | ------------ | -------------- | ------------------------------------------------------------------ |
+| `docs/lessons/` | lesson       | lesson (01–14) | short checkpoint: goal, what was built, decisions, tests           |
+| `docs/fintech/` | topic        | topic (01–11)  | the knowledge, full template below; several lessons extend one doc |
+
+`docs/PLAN.md` tracks progress (roadmap, log, review list). It uses neither template.
+
+## docs/fintech/ (topic docs)
 
 ```text
 01-websocket-basics  02-message-protocol  03-reconnection  04-sequence-and-replay
@@ -13,10 +22,10 @@ Files: `docs/01-websocket-basics.md` … `docs/11-production-considerations.md`:
 09-request-animation-frame  10-cursor-pagination  11-production-considerations
 ```
 
-Each doc must use this template:
+Each topic doc uses this template:
 
 ```md
-# Lesson X
+# <Topic>
 
 ## What I learned
 
@@ -41,7 +50,35 @@ Each doc must use this template:
 ## Exercises
 ```
 
+- When a lesson extends an existing topic doc, mark which lesson added which part.
+- Questions the user asks during a lesson are answered in the relevant topic doc, as `### Q: ... (câu hỏi của bạn trong buổi học)`. Only questions about the lesson's knowledge (concepts, code, trade-offs). Questions about the repo, tooling, docs layout or workflow do not go in docs.
+
+## docs/lessons/ (lesson docs)
+
+File name: `lesson-NN-<slug>.md` (e.g. `lesson-03-mock-market-engine.md`). Keep it short:
+
+```md
+# Lesson NN — <title>
+
+- **Commit:** <hash or "(chờ commit)">
+- **Kiến thức:** links to the docs/fintech/ sections this lesson wrote
+
+## Mục tiêu
+
+## Đã làm
+
+## Quyết định
+
+## Pitfall (if any)
+
+## Test
+
+## Quan sát (how to see it in the running app)
+
+## Câu hỏi trong buổi (one line each, link to the fintech answer)
+```
+
+## Both
+
 - Explain the actual implementation in this repo (real file paths and snippets), not generic textbook content.
-- `docs/PLAN.md` tracks progress (roadmap, log, review list). It does not use the lesson template.
-- When the user asks a question during a lesson, add the answer to that lesson doc.
-- Code lessons map onto these docs by topic. When a lesson touches an existing doc, extend that doc.
+- Link between them with relative paths (`../fintech/...`, `../lessons/...`).

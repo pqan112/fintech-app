@@ -9,7 +9,6 @@ import {
 } from '@fintech/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { RealtimeModule } from './realtime.module.js';
-import { STUB_FEED_INTERVAL_MS } from './stub-market-feed.js';
 import { createWsAdapter } from './ws-adapter.js';
 
 /**
@@ -122,8 +121,41 @@ describe('RealtimeGateway', () => {
     expect(error.payload).toMatchObject({ code: 'INVALID_MESSAGE', requestId: 'r-4' });
   });
 
+  it('tells a new client the current simulator rate', async () => {
+    const { next } = await connect();
+    const status = await next('SIMULATOR_STATUS');
+    expect(status.payload).toEqual({ rate: 10 });
+  });
+
+  it('SET_RATE changes the global rate and notifies every client', async () => {
+    const a = await connect();
+    const b = await connect();
+    await Promise.all([a.next('SIMULATOR_STATUS'), b.next('SIMULATOR_STATUS')]);
+
+    a.send({ type: 'SET_RATE', requestId: 'rate-1', payload: { rate: 500 } });
+    const [forA, forB] = await Promise.all([
+      a.next('SIMULATOR_STATUS'),
+      b.next('SIMULATOR_STATUS'),
+    ]);
+    // Only the sender's copy carries its requestId (that copy is the reply to its command).
+    expect(forA.payload).toEqual({ rate: 500, requestId: 'rate-1' });
+    expect(forB.payload).toEqual({ rate: 500 });
+
+    const c = await connect();
+    expect((await c.next('SIMULATOR_STATUS')).payload).toEqual({ rate: 500 });
+  });
+
+  it('rejects SET_RATE with a rate outside MARKET_RATES', async () => {
+    const { send, next } = await connect();
+    send({ type: 'SET_RATE', requestId: 'rate-2', payload: { rate: 7 } });
+    const error = await next('ERROR');
+    expect(error.payload).toMatchObject({ code: 'INVALID_MESSAGE', requestId: 'rate-2' });
+  });
+
   it('streams market events only for subscribed symbols, until unsubscribed', async () => {
     const { send, next, all } = await connect();
+    // Fast rate so the test does not wait for a slow random feed.
+    send({ type: 'SET_RATE', requestId: 'r-fast', payload: { rate: 1000 } });
     send({ type: 'SUBSCRIBE', requestId: 'r-5', payload: { symbols: ['ETHUSDT'] } });
     const ack = await next('SUBSCRIBED');
     expect(ack.payload).toEqual({ requestId: 'r-5', subscriptions: ['ETHUSDT'] });
@@ -132,15 +164,30 @@ describe('RealtimeGateway', () => {
     expect(price.payload.symbol).toBe('ETHUSDT');
     expect(price.payload.price).toMatch(/^\d+\.\d{2}$/);
     expect((await next('TRADE_CREATED')).payload.symbol).toBe('ETHUSDT');
+    const book = await next('ORDER_BOOK_UPDATE');
+    expect(book.payload.symbol).toBe('ETHUSDT');
+    expect(book.payload.bids.length).toBeGreaterThan(0);
+
+    // Only ETHUSDT ever arrived, although the engine generates all three symbols.
+    const marketSymbols = new Set(
+      all.flatMap((e) =>
+        e.type === 'PRICE_UPDATE' || e.type === 'TRADE_CREATED' || e.type === 'ORDER_BOOK_UPDATE'
+          ? [e.payload.symbol]
+          : [],
+      ),
+    );
+    expect([...marketSymbols]).toEqual(['ETHUSDT']);
 
     send({ type: 'UNSUBSCRIBE', requestId: 'r-6', payload: { symbols: ['ETHUSDT'] } });
     const unack = await next('UNSUBSCRIBED');
     expect(unack.payload.subscriptions).toEqual([]);
 
-    // Wait longer than one feed tick: nothing market-related may arrive after the ack.
-    await new Promise((r) => setTimeout(r, STUB_FEED_INTERVAL_MS + 200));
+    // Wait several engine ticks: nothing market-related may arrive after the ack.
+    await new Promise((r) => setTimeout(r, 300));
     const after = all.filter(
-      (e) => e.seq > unack.seq && (e.type === 'PRICE_UPDATE' || e.type === 'TRADE_CREATED'),
+      (e) =>
+        e.seq > unack.seq &&
+        (e.type === 'PRICE_UPDATE' || e.type === 'TRADE_CREATED' || e.type === 'ORDER_BOOK_UPDATE'),
     );
     expect(after).toEqual([]);
   }, 5000);

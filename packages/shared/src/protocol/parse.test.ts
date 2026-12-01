@@ -42,6 +42,13 @@ describe('parseServerEvent', () => {
         quantity: '0.5',
         side: 'SELL',
       }),
+      envelope('ORDER_BOOK_UPDATE', {
+        symbol: 'SOLUSDT',
+        bids: [{ price: '150.00', quantity: '3.25' }],
+        asks: [{ price: '150.02', quantity: '1.10' }],
+      }),
+      envelope('SIMULATOR_STATUS', { rate: 100 }),
+      envelope('SIMULATOR_STATUS', { rate: 1000, requestId: 'r4' }),
       envelope('ERROR', { code: 'INVALID_JSON', message: 'bad' }),
     ];
     for (const sample of samples) expect(parseServerEvent(frame(sample)).ok).toBe(true);
@@ -57,6 +64,19 @@ describe('parseServerEvent', () => {
   it.each(['-1', '1e5', '01.5', '1.', ' 1', 'NaN'])('rejects malformed decimal "%s"', (price) => {
     const result = parseServerEvent(
       frame(envelope('PRICE_UPDATE', { symbol: 'BTCUSDT', price, bid: '1', ask: '1' })),
+    );
+    expect(result.ok).toBe(false);
+  });
+
+  it('rejects an order book level with a float quantity', () => {
+    const result = parseServerEvent(
+      frame(
+        envelope('ORDER_BOOK_UPDATE', {
+          symbol: 'BTCUSDT',
+          bids: [{ price: '90000.00', quantity: 0.5 }],
+          asks: [],
+        }),
+      ),
     );
     expect(result.ok).toBe(false);
   });
@@ -119,6 +139,21 @@ describe('parseClientCommand', () => {
       ok: false,
       error: { code: 'INVALID_MESSAGE', requestId: 'r9' },
     });
+  });
+
+  it('accepts SET_RATE only for one of MARKET_RATES', () => {
+    const setRate = (rate: unknown) =>
+      parseClientCommand(frame({ type: 'SET_RATE', requestId: 'r5', payload: { rate } }));
+    expect(setRate(500)).toEqual({
+      ok: true,
+      value: { type: 'SET_RATE', requestId: 'r5', payload: { rate: 500 } },
+    });
+    for (const bad of [7, 0, -1, 1e9, '100', null]) {
+      expect(setRate(bad)).toMatchObject({
+        ok: false,
+        error: { code: 'INVALID_MESSAGE', requestId: 'r5' },
+      });
+    }
   });
 
   it('rejects a command without requestId', () => {

@@ -43,10 +43,17 @@ Vì sao sắp thứ tự bằng `seq` mà không bằng `timestamp`? Hai event c
 
 ### Server events vs client commands
 
-| Hướng           | Type                                                                                                     | Envelope                            |
-| --------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------- |
-| server → client | `WELCOME`, `SERVER_TIME`, `SUBSCRIBED`, `UNSUBSCRIBED`, `ECHO`, `PRICE_UPDATE`, `TRADE_CREATED`, `ERROR` | `{ type, seq, timestamp, payload }` |
-| client → server | `SUBSCRIBE`, `UNSUBSCRIBE`, `ECHO`                                                                       | `{ type, requestId, payload }`      |
+| Hướng           | Type                                                                                                                                                            | Envelope                            |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| server → client | `WELCOME`, `SERVER_TIME`, `SUBSCRIBED`, `UNSUBSCRIBED`, `ECHO`, `PRICE_UPDATE`, `TRADE_CREATED`, `ERROR` (+ Lesson 03: `ORDER_BOOK_UPDATE`, `SIMULATOR_STATUS`) | `{ type, seq, timestamp, payload }` |
+| client → server | `SUBSCRIBE`, `UNSUBSCRIBE`, `ECHO` (+ Lesson 03: `SET_RATE`)                                                                                                    | `{ type, requestId, payload }`      |
+
+**Bổ sung ở Lesson 03** (chi tiết trong [07-websocket-performance](07-websocket-performance.md)):
+
+- `ORDER_BOOK_UPDATE { symbol, bids, asks }`: snapshot top 10. Mỗi level là `{ price, quantity }`, cả hai đều là decimal string.
+- `SET_RATE { rate }`: `rate` phải nằm trong `MARKET_RATES` (`z.literal([1, 10, 100, 500, 1000])`).
+- `SIMULATOR_STATUS { rate, requestId? }`: broadcast cho mọi client. Chỉ người gửi `SET_RATE` nhận bản có `requestId`.
+- `StubMarketFeed` đã bị xoá. `MockMarketDataProvider` thay thế nó.
 
 Command không có `seq`, vì `seq` dùng để sắp thứ tự **stream event của server**. Command cần thứ khác: `requestId`, để reply (`SUBSCRIBED`, `ECHO`, `ERROR`) ghép được với đúng command.
 

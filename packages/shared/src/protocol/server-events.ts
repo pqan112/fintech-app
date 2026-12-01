@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   DecimalStringSchema,
   IsoTimestampSchema,
+  MarketRateSchema,
   MarketSymbolSchema,
   RequestIdSchema,
   TradeSideSchema,
@@ -44,6 +45,12 @@ const subscriptionsPayload = z.object({
   subscriptions: z.array(MarketSymbolSchema),
 });
 
+/** One price level: total quantity resting at that price. */
+const OrderBookLevelSchema = z.object({
+  price: DecimalStringSchema,
+  quantity: DecimalStringSchema,
+});
+
 export const ServerEventSchema = z.discriminatedUnion('type', [
   serverEvent('WELCOME', z.object({ clientId: z.string(), serverTime: IsoTimestampSchema })),
   serverEvent('SERVER_TIME', z.object({ serverTime: IsoTimestampSchema })),
@@ -69,6 +76,27 @@ export const ServerEventSchema = z.discriminatedUnion('type', [
       side: TradeSideSchema,
     }),
   ),
+  serverEvent(
+    'ORDER_BOOK_UPDATE',
+    z.object({
+      symbol: MarketSymbolSchema,
+      /**
+       * Full top-of-book SNAPSHOT (not a diff): bids best (highest) first, asks best (lowest)
+       * first. A snapshot is idempotent, so a lost frame heals on the next one.
+       */
+      bids: z.array(OrderBookLevelSchema),
+      asks: z.array(OrderBookLevelSchema),
+    }),
+  ),
+  serverEvent(
+    'SIMULATOR_STATUS',
+    z.object({
+      /** Market events the simulator generates per second, all symbols together. */
+      rate: MarketRateSchema,
+      /** Only in the copy sent to the client whose SET_RATE caused this change. */
+      requestId: RequestIdSchema.optional(),
+    }),
+  ),
   serverEvent('ERROR', ProtocolErrorSchema),
 ]);
 
@@ -82,6 +110,9 @@ export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 export type ProtocolError = z.infer<typeof ProtocolErrorSchema>;
 export type PriceUpdate = ServerEventPayload<'PRICE_UPDATE'>;
 export type TradeCreated = ServerEventPayload<'TRADE_CREATED'>;
+export type OrderBookUpdate = ServerEventPayload<'ORDER_BOOK_UPDATE'>;
+export type OrderBookLevel = z.infer<typeof OrderBookLevelSchema>;
+export type SimulatorStatus = ServerEventPayload<'SIMULATOR_STATUS'>;
 
 export const SERVER_EVENT_TYPES: readonly ServerEventType[] = ServerEventSchema.options.map(
   (option) => option.shape.type.value,

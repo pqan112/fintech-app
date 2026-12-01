@@ -5,31 +5,63 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Trạng thái hiện tại
 
-- **Lesson đang làm:** — (02 xong, chờ commit)
-- **Lesson tiếp theo:** 03 — Mock market-data engine + live price
+- **Lesson đang làm:** — (03 xong, chờ commit)
+- **Lesson tiếp theo:** 04 — Connection lifecycle + reconnect
 - **Chạy app:** `pnpm dev` → web http://localhost:5173, api http://localhost:4000/api, ws ws://localhost:4000/ws
 
 ## Roadmap
 
-| #   | Lesson                                                         | Trạng thái           | Doc                                           | Commit    |
-| --- | -------------------------------------------------------------- | -------------------- | --------------------------------------------- | --------- |
-| 00  | Setup: monorepo, tooling, rules/skills, graphify, memory graph | ✅ done              | —                                             | `707fe88` |
-| 01  | Native WebSocket cơ bản                                        | ✅ done              | [01-websocket-basics](01-websocket-basics.md) | `3546612` |
-| 02  | Typed message protocol + market events                         | ✅ done (chờ commit) | [02-message-protocol](02-message-protocol.md) | —         |
-| 03  | Mock market-data engine + live price                           | ⬜ todo              | 07-websocket-performance, 02                  |           |
-| 04  | Connection lifecycle + reconnect + backoff + jitter            | ⬜ todo              | 03-reconnection                               |           |
-| 05  | Sequence numbers + gap detection + replay                      | ⬜ todo              | 04-sequence-and-replay                        |           |
-| 06  | REST snapshot + WS incremental (Postgres + Prisma)             | ⬜ todo              | 05-rest-websocket-sync                        |           |
-| 07  | Zustand + external store + useSyncExternalStore                | ⬜ todo              | 08-react-external-store                       |           |
-| 08  | Server-driven UI                                               | ⬜ todo              | 06-dynamic-ui                                 |           |
-| 09  | High-frequency: batching/coalescing/throttling                 | ⬜ todo              | 07-websocket-performance                      |           |
-| 10  | Rendering perf + selective subscriptions + virtualization      | ⬜ todo              | 08-react-external-store                       |           |
-| 11  | requestAnimationFrame + chart                                  | ⬜ todo              | 09-request-animation-frame                    |           |
-| 12  | Cursor pagination + infinite scroll                            | ⬜ todo              | 10-cursor-pagination                          |           |
-| 13  | Socket.IO comparison                                           | ⬜ todo              | 11-production-considerations                  |           |
-| 14  | Production considerations + final review                       | ⬜ todo              | 11-production-considerations                  |           |
+| #   | Lesson                                                         | Trạng thái           | Doc (lesson · fintech)                                                                                                           | Commit    |
+| --- | -------------------------------------------------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| 00  | Setup: monorepo, tooling, rules/skills, graphify, memory graph | ✅ done              | —                                                                                                                                | `707fe88` |
+| 01  | Native WebSocket cơ bản                                        | ✅ done              | [L01](lessons/lesson-01-websocket-basics.md) · [01](fintech/01-websocket-basics.md)                                              | `3546612` |
+| 02  | Typed message protocol + market events                         | ✅ done              | [L02](lessons/lesson-02-message-protocol.md) · [02](fintech/02-message-protocol.md)                                              | `c56ac99` |
+| 03  | Mock market-data engine + live price                           | ✅ done (chờ commit) | [L03](lessons/lesson-03-mock-market-engine.md) · [07](fintech/07-websocket-performance.md), [02](fintech/02-message-protocol.md) |           |
+| 04  | Connection lifecycle + reconnect + backoff + jitter            | ⬜ todo              | 03-reconnection                                                                                                                  |           |
+| 05  | Sequence numbers + gap detection + replay                      | ⬜ todo              | 04-sequence-and-replay                                                                                                           |           |
+| 06  | REST snapshot + WS incremental (Postgres + Prisma)             | ⬜ todo              | 05-rest-websocket-sync                                                                                                           |           |
+| 07  | Zustand + external store + useSyncExternalStore                | ⬜ todo              | 08-react-external-store                                                                                                          |           |
+| 08  | Server-driven UI                                               | ⬜ todo              | 06-dynamic-ui                                                                                                                    |           |
+| 09  | High-frequency: batching/coalescing/throttling                 | ⬜ todo              | 07-websocket-performance                                                                                                         |           |
+| 10  | Rendering perf + selective subscriptions + virtualization      | ⬜ todo              | 08-react-external-store                                                                                                          |           |
+| 11  | requestAnimationFrame + chart                                  | ⬜ todo              | 09-request-animation-frame                                                                                                       |           |
+| 12  | Cursor pagination + infinite scroll                            | ⬜ todo              | 10-cursor-pagination                                                                                                             |           |
+| 13  | Socket.IO comparison                                           | ⬜ todo              | 11-production-considerations                                                                                                     |           |
+| 14  | Production considerations + final review                       | ⬜ todo              | 11-production-considerations                                                                                                     |           |
 
 ## Nhật ký
+
+### 2026-12-01 — Lesson 03
+
+**Đã làm**
+
+- `apps/api/src/market/`: interface `MarketDataProvider` + token `MARKET_DATA_PROVIDER`, `MockMarketDataProvider` (random walk bằng integer tick, bid/ask/spread, trade, order book top 10), `price-math.ts` (`formatTicks`), `random.ts` (mulberry32 có seed), `MarketModule`.
+- `realtime/market-event-publisher.ts` nối provider với subscriber. Đã xoá `StubMarketFeed`.
+- Protocol: `ORDER_BOOK_UPDATE`, `SIMULATOR_STATUS`, command `SET_RATE`, `MARKET_RATES`.
+- Web: nút chọn rate (1/10/100/500/1000), `msg/s` đo thật, `OrderBookTable`.
+- Test: shared 21, api 36 (gồm test timer trễ, test stall, `SET_RATE` broadcast), web 9. Smoke test WS thật: 10 / 98.5 / 1007 msg/s.
+
+**Quyết định quan trọng**
+
+- User chọn `SET_RATE` qua WS, không qua REST. Rate là global, broadcast `SIMULATOR_STATUS`, `requestId` chỉ có trong bản gửi cho người gửi.
+- Timer cố định ~50 ms + budget theo thời gian **thật** (`performance.now`), giới hạn 1 s. Không dùng `setInterval(1000/rate)`.
+- Giá là integer tick trong engine. Chỉ chuyển sang decimal string ở edge.
+- Order book gửi snapshot (idempotent). Diff + resync để Lesson 05/06.
+- `useFactory` + token, vì constructor nhận options (seed, clock) và interface biến mất lúc runtime.
+
+**Pitfall gặp trong buổi**
+
+- Bản đầu cộng `rate × 50 ms` mỗi tick: rate 1000 chỉ đo được 850 msg/s trên Windows (timer trễ). Đã sửa và có test giữ lỗi này không quay lại.
+
+**Ngoài lesson (user yêu cầu)**
+
+- Tách docs: `docs/lessons/` (một file mỗi lesson, số khớp số lesson) và `docs/fintech/` (kiến thức theo chủ đề, giữ số 01–11). Rule `docs.md`, skill `lesson-start` / `lesson-finish`, `CLAUDE.md`, `README.md` đã cập nhật theo.
+
+**Chưa làm / để sau**
+
+- Web vẫn `setState` cho từng message. Ở 1000 msg/s UI giật, có chủ ý (Lesson 07/09).
+- `subscribersOf` tạo mảng mới cho mỗi event. Index `symbol → Set` khi cần (Lesson 09).
+- Order/transaction events (Lesson 06).
 
 ### 2026-12-01 — Lesson 02
 
@@ -88,6 +120,6 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Ôn lại nhanh trước buổi sau
 
-1. Đọc mục "Things I should remember" trong [02-message-protocol](02-message-protocol.md).
-2. Làm bài tập 2 và 4 trong doc 02 (3 nút frame xấu; thêm `PING` mà không có `case` rồi đọc lỗi `assertNever`).
-3. Trả lời câu interview 2, 3, 4 của doc 02 mà không nhìn doc.
+1. Giải thích lại công thức budget trong `MockMarketDataProvider.tick()` và vì sao cộng `elapsed` thật chứ không cộng `TICK_MS` (doc 07, "Common mistakes").
+2. Làm bài tập 1 và 4 trong [fintech/07-websocket-performance](fintech/07-websocket-performance.md): quan sát UI ở 1000 msg/s; thay `elapsed` bằng `TICK_MS` rồi xem test fail.
+3. Trả lời câu interview 1, 3, 4 của doc 07 mà không nhìn doc.

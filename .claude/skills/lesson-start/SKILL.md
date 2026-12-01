@@ -21,7 +21,7 @@ description: Start a lesson of the fintech real-time learning project. Use when 
 
 ## Lesson order
 
-| #   | Lesson                                                                         | Doc                                         |
+| #   | Lesson                                                                         | Topic doc (`docs/fintech/`)                 |
 | --- | ------------------------------------------------------------------------------ | ------------------------------------------- |
 | 01  | Basic native WebSocket connection (foundation done in setup)                   | 01-websocket-basics                         |
 | 02  | Typed WebSocket message protocol + market events                               | 02-message-protocol                         |
@@ -37,5 +37,7 @@ description: Start a lesson of the fintech real-time learning project. Use when 
 | 12  | Cursor pagination + infinite scroll + REST/WS sync                             | 10-cursor-pagination                        |
 | 13  | Socket.IO comparison (small separate demo + doc)                               | 11-production-considerations                |
 | 14  | Production considerations + observability + security + final review            | 11-production-considerations                |
+
+Each lesson also gets its own `docs/lessons/lesson-NN-<slug>.md` (see `.claude/rules/docs.md`).
 
 Lesson boundaries may be adjusted if a better learning sequence emerges. Never combine unrelated lessons without explaining why.

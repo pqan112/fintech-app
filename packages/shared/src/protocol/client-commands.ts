@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { SYMBOLS } from '../market.js';
-import { MarketSymbolSchema, RequestIdSchema } from './primitives.js';
+import { MarketRateSchema, MarketSymbolSchema, RequestIdSchema } from './primitives.js';
 
 /**
  * Client → server commands: { type, requestId, payload }.
@@ -21,6 +21,8 @@ export const ClientCommandSchema = z.discriminatedUnion('type', [
   clientCommand('SUBSCRIBE', symbolsPayload),
   clientCommand('UNSUBSCRIBE', symbolsPayload),
   clientCommand('ECHO', z.object({ text: z.string().max(1000) })),
+  /** Debug control: change the GLOBAL simulator rate (one engine for all clients). */
+  clientCommand('SET_RATE', z.object({ rate: MarketRateSchema })),
 ]);
 
 export type ClientCommand = z.infer<typeof ClientCommandSchema>;

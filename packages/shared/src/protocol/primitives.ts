@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { SYMBOLS } from '../market.js';
+import { MARKET_RATES, SYMBOLS } from '../market.js';
 
 /**
  * Building blocks reused by every message schema.
@@ -21,3 +21,6 @@ export const IsoTimestampSchema = z.iso.datetime();
 export const RequestIdSchema = z.string().min(1).max(64);
 
 export const TradeSideSchema = z.enum(['BUY', 'SELL']);
+
+/** One of MARKET_RATES exactly: rate 7 is rejected at the boundary, not clamped later. */
+export const MarketRateSchema = z.literal(MARKET_RATES);

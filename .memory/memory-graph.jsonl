@@ -7,6 +7,13 @@
 {"type":"entity","name":"Decision-Husky-LintStaged","entityType":"Decision","observations":["husky pre-commit: pnpm lint-staged (prettier) then graphify update .; aborts commit if graphify fails","graphify-out is git-ignored so hook does not git add it","husky sets core.hooksPath=.husky/_, so old graphify hooks in .git/hooks (post-commit/checkout/merge/rewrite) no longer run"]}
 {"type":"entity","name":"Pitfall-Gitignored-Git-Add","entityType":"Pitfall","observations":["git add on a git-ignored path exits 1; inside a husky hook (sh -e) it aborts every commit"]}
 {"type":"entity","name":"Pitfall-Float-Prices","entityType":"Pitfall","observations":["Prices as JSON numbers lose precision; DecimalStringSchema rejects numbers"]}
+{"type":"entity","name":"Lesson-03","entityType":"Lesson","observations":["Mock market-data engine: MarketDataProvider interface + MockMarketDataProvider in apps/api/src/market, MarketEventPublisher in realtime/","Events added: ORDER_BOOK_UPDATE (top-10 snapshot), SIMULATOR_STATUS; command SET_RATE (MARKET_RATES 1/10/100/500/1000)","StubMarketFeed removed","Smoke-measured rates 10/98.5/1007 msg/s after real-elapsed fix"]}
+{"type":"entity","name":"Decision-Provider-Token-DI","entityType":"Decision","observations":["MarketDataProvider injected via Symbol token MARKET_DATA_PROVIDER + useFactory: TS interfaces are erased at runtime and constructor takes options (seeded random, clock)"]}
+{"type":"entity","name":"Decision-Fixed-Tick-Budget","entityType":"Decision","observations":["Engine uses ~50 ms setInterval and emits a batch: budget += rate × real elapsed ms (performance.now), capped at 1 s; not setInterval(1000/rate) because timer resolution is ~1-16 ms"]}
+{"type":"entity","name":"Decision-Integer-Ticks","entityType":"Decision","observations":["Engine stores prices/quantities as integer ticks; formatTicks converts to decimal strings only at the protocol edge"]}
+{"type":"entity","name":"Decision-Global-Rate-Over-WS","entityType":"Decision","observations":["User chose WS command SET_RATE over REST; rate is global (one engine), SIMULATOR_STATUS broadcast to all, requestId only in the sender copy","Rate counts all 3 symbols together, before subscription filtering"]}
+{"type":"entity","name":"Decision-OrderBook-Snapshot","entityType":"Decision","observations":["ORDER_BOOK_UPDATE is a full top-10 snapshot, not a diff: idempotent, no resync needed until Lesson 05/06"]}
+{"type":"entity","name":"Pitfall-Timer-Drift","entityType":"Pitfall","observations":["Assuming setInterval(50) fires every 50 ms gave 850 msg/s at rate 1000 on Windows; fixed by measuring real elapsed time"]}
 {"type":"relation","from":"Lesson-02","to":"Lesson-01","relationType":"builds on"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Zod-Validation","relationType":"implements"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Own-Protocol-Dispatch","relationType":"implements"}
@@ -14,3 +21,11 @@
 {"type":"relation","from":"Lesson-02","to":"Decision-Lenient-Server-Event-Schema","relationType":"implements"}
 {"type":"relation","from":"Lesson-02","to":"Pitfall-Float-Prices","relationType":"prevents"}
 {"type":"relation","from":"Decision-Husky-LintStaged","to":"Pitfall-Gitignored-Git-Add","relationType":"avoids"}
+{"type":"relation","from":"Lesson-03","to":"Lesson-02","relationType":"builds on"}
+{"type":"relation","from":"Lesson-03","to":"Decision-Provider-Token-DI","relationType":"implements"}
+{"type":"relation","from":"Lesson-03","to":"Decision-Fixed-Tick-Budget","relationType":"implements"}
+{"type":"relation","from":"Lesson-03","to":"Decision-Integer-Ticks","relationType":"implements"}
+{"type":"relation","from":"Lesson-03","to":"Decision-Global-Rate-Over-WS","relationType":"implements"}
+{"type":"relation","from":"Lesson-03","to":"Decision-OrderBook-Snapshot","relationType":"implements"}
+{"type":"relation","from":"Decision-Fixed-Tick-Budget","to":"Pitfall-Timer-Drift","relationType":"prevents"}
+{"type":"relation","from":"Decision-Integer-Ticks","to":"Pitfall-Float-Prices","relationType":"prevents"}

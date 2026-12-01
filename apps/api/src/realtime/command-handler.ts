@@ -1,6 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { SYMBOLS, assertNever, type ClientCommand } from '@fintech/shared';
+import { MARKET_DATA_PROVIDER, type MarketDataProvider } from '../market/market-data-provider.js';
 import type { ClientConnection } from './client-connection.js';
+import { ConnectionRegistry } from './connection-registry.js';
 
 /**
  * Business side of the protocol: what each (already validated) command does.
@@ -8,6 +10,11 @@ import type { ClientConnection } from './client-connection.js';
  */
 @Injectable()
 export class CommandHandler {
+  constructor(
+    @Inject(MARKET_DATA_PROVIDER) private readonly provider: MarketDataProvider,
+    private readonly registry: ConnectionRegistry,
+  ) {}
+
   handle(connection: ClientConnection, command: ClientCommand): void {
     switch (command.type) {
       case 'SUBSCRIBE':
@@ -26,6 +33,17 @@ export class CommandHandler {
         return;
       case 'ECHO':
         connection.send('ECHO', { requestId: command.requestId, text: command.payload.text });
+        return;
+      case 'SET_RATE':
+        this.provider.setRate(command.payload.rate);
+        // The rate is GLOBAL (one engine), so every client learns about it. Only the
+        // sender's copy carries its requestId: that copy is the reply to its command.
+        for (const other of this.registry.all()) {
+          other.send('SIMULATOR_STATUS', {
+            rate: this.provider.rate,
+            ...(other === connection ? { requestId: command.requestId } : {}),
+          });
+        }
         return;
       default:
         // Adding a command to the shared union without handling it here is a compile error.
