@@ -5,31 +5,55 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Trạng thái hiện tại
 
-- **Lesson đang làm:** — (12 xong, chờ commit)
-- **Lesson tiếp theo:** 13 — Socket.IO comparison
+- **Lesson đang làm:** — (13 xong, chờ commit)
+- **Lesson tiếp theo:** 14 — Production considerations + final review
 - **Chạy app:** `pnpm db:up` (lần đầu thêm `pnpm db:seed` cho lịch sử giao dịch) (Postgres ở cổng **5433**) → `pnpm dev` → web http://localhost:5173, api http://localhost:4000/api, ws ws://localhost:4000/ws
 
 ## Roadmap
 
-| #   | Lesson                                                         | Trạng thái           | Doc (lesson · fintech)                                                                                                           | Commit    |
-| --- | -------------------------------------------------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| 00  | Setup: monorepo, tooling, rules/skills, graphify, memory graph | ✅ done              | —                                                                                                                                | `707fe88` |
-| 01  | Native WebSocket cơ bản                                        | ✅ done              | [L01](lessons/lesson-01-websocket-basics.md) · [01](fintech/01-websocket-basics.md)                                              | `3546612` |
-| 02  | Typed message protocol + market events                         | ✅ done              | [L02](lessons/lesson-02-message-protocol.md) · [02](fintech/02-message-protocol.md)                                              | `c56ac99` |
-| 03  | Mock market-data engine + live price                           | ✅ done              | [L03](lessons/lesson-03-mock-market-engine.md) · [07](fintech/07-websocket-performance.md), [02](fintech/02-message-protocol.md) | `59d0a11` |
-| 04  | Connection lifecycle + reconnect + backoff + jitter            | ✅ done              | [L04](lessons/lesson-04-reconnect.md) · [03](fintech/03-reconnection.md)                                                         | `0e2392d` |
-| 05  | Sequence numbers + gap detection + replay                      | ✅ done              | [L05](lessons/lesson-05-sequence-replay.md) · [04](fintech/04-sequence-and-replay.md)                                            | `e3abd55` |
-| 06  | REST snapshot + WS incremental (Postgres + Prisma)             | ✅ done              | [L06](lessons/lesson-06-rest-snapshot.md) · [05](fintech/05-rest-websocket-sync.md)                                              | `ff1168e` |
-| 07  | Zustand + external store + useSyncExternalStore                | ✅ done              | [L07](lessons/lesson-07-external-store.md) · [08](fintech/08-react-external-store.md)                                            | `61d4630` |
-| 08  | Server-driven UI                                               | ✅ done              | [L08](lessons/lesson-08-server-driven-ui.md) · [06](fintech/06-dynamic-ui.md)                                                    | `50e56b6` |
-| 09  | High-frequency: batching/coalescing/throttling                 | ✅ done              | [L09](lessons/lesson-09-batching.md) · [07](fintech/07-websocket-performance.md)                                                 | `5bb9465` |
-| 10  | Rendering perf + selective subscriptions + virtualization      | ✅ done              | [L10](lessons/lesson-10-rendering-performance.md) · [08](fintech/08-react-external-store.md)                                     | `717bb5a` |
-| 11  | requestAnimationFrame + chart                                  | ✅ done              | [L11](lessons/lesson-11-raf-chart.md) · [09](fintech/09-request-animation-frame.md)                                              | `e2b4559` |
-| 12  | Cursor pagination + infinite scroll                            | ✅ done (chờ commit) | [L12](lessons/lesson-12-cursor-pagination.md) · [10](fintech/10-cursor-pagination.md)                                            |           |
-| 13  | Socket.IO comparison                                           | ⬜ todo              | 11-production-considerations                                                                                                     |           |
-| 14  | Production considerations + final review                       | ⬜ todo              | 11-production-considerations                                                                                                     |           |
+| #   | Lesson                                                         | Trạng thái | Doc (lesson · fintech)                                                                                                           | Commit    |
+| --- | -------------------------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| 00  | Setup: monorepo, tooling, rules/skills, graphify, memory graph | ✅ done    | —                                                                                                                                | `707fe88` |
+| 01  | Native WebSocket cơ bản                                        | ✅ done    | [L01](lessons/lesson-01-websocket-basics.md) · [01](fintech/01-websocket-basics.md)                                              | `3546612` |
+| 02  | Typed message protocol + market events                         | ✅ done    | [L02](lessons/lesson-02-message-protocol.md) · [02](fintech/02-message-protocol.md)                                              | `c56ac99` |
+| 03  | Mock market-data engine + live price                           | ✅ done    | [L03](lessons/lesson-03-mock-market-engine.md) · [07](fintech/07-websocket-performance.md), [02](fintech/02-message-protocol.md) | `59d0a11` |
+| 04  | Connection lifecycle + reconnect + backoff + jitter            | ✅ done    | [L04](lessons/lesson-04-reconnect.md) · [03](fintech/03-reconnection.md)                                                         | `0e2392d` |
+| 05  | Sequence numbers + gap detection + replay                      | ✅ done    | [L05](lessons/lesson-05-sequence-replay.md) · [04](fintech/04-sequence-and-replay.md)                                            | `e3abd55` |
+| 06  | REST snapshot + WS incremental (Postgres + Prisma)             | ✅ done    | [L06](lessons/lesson-06-rest-snapshot.md) · [05](fintech/05-rest-websocket-sync.md)                                              | `ff1168e` |
+| 07  | Zustand + external store + useSyncExternalStore                | ✅ done    | [L07](lessons/lesson-07-external-store.md) · [08](fintech/08-react-external-store.md)                                            | `61d4630` |
+| 08  | Server-driven UI                                               | ✅ done    | [L08](lessons/lesson-08-server-driven-ui.md) · [06](fintech/06-dynamic-ui.md)                                                    | `50e56b6` |
+| 09  | High-frequency: batching/coalescing/throttling                 | ✅ done    | [L09](lessons/lesson-09-batching.md) · [07](fintech/07-websocket-performance.md)                                                 | `5bb9465` |
+| 10  | Rendering perf + selective subscriptions + virtualization      | ✅ done    | [L10](lessons/lesson-10-rendering-performance.md) · [08](fintech/08-react-external-store.md)                                     | `717bb5a` |
+| 11  | requestAnimationFrame + chart                                  | ✅ done    | [L11](lessons/lesson-11-raf-chart.md) · [09](fintech/09-request-animation-frame.md)                                              | `e2b4559` |
+| 12  | Cursor pagination + infinite scroll                            | ✅ done    | [L12](lessons/lesson-12-cursor-pagination.md) · [10](fintech/10-cursor-pagination.md)                                            | `641f95c` |
+| 13  | Socket.IO comparison                                           | 🔄 doing   | 11-production-considerations                                                                                                     |           |
+| 14  | Production considerations + final review                       | ⬜ todo    | 11-production-considerations                                                                                                     |           |
 
 ## Nhật ký
+
+### 2026-12-02 — Lesson 13
+
+**Đã làm**
+
+- Package riêng `apps/socketio-demo` (cổng 3001, `socket.io` 4.8.4, chạy `.ts` bằng Node 24 type stripping): server có room, ack, validate bằng tay, `connectionStateRecovery`; CLI client; `raw-frames.ts` in frame thô qua WebSocket thuần và polling.
+- 10 test trên server thật: framing, polling, room, type không validate, ack timeout, reconnect mất room, `disconnect()` không reconnect, lệnh offline gửi muộn, recovery ngắn/dài.
+- Doc `fintech/11-production-considerations.md` (phần Lesson 13): bảng so sánh với Lesson 01–06, số đo byte/frame và bundle.
+- Test: shared 44, api 105, web 152, socketio-demo 10. Typecheck, lint, prettier pass. Chạy tay: lệnh đặt khi offline tới server muộn 6998 ms.
+
+**Quyết định quan trọng**
+
+- CLI + test, không có trang web; có `connectionStateRecovery`; viết vào doc 11 (user đồng ý mặc định).
+- Demo không import `@fintech/shared` và không đụng app chính.
+- Tick có counter `n` riêng để thấy được event mất (Socket.IO không có seq cho app).
+
+**Câu hỏi của user trong buổi học**
+
+- (không có câu hỏi về kiến thức; user hỏi còn bao nhiêu lesson: còn Lesson 14)
+
+**Chưa làm / để sau**
+
+- Chặn lệnh offline (kiểm `connected` / server từ chối lệnh cũ), seq + resync trên Socket.IO, thử nhiều server không có sticky session: bài tập 3, 4, 6 trong doc 11.
+- Scaling (sticky session, adapter, pub/sub): Lesson 14.
 
 ### 2026-12-02 — Lesson 12
 
@@ -376,6 +400,6 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Ôn lại nhanh trước buổi sau
 
-1. Vẽ lại ví dụ "3 fill mới giữa page 1 và page 2" cho offset và cho cursor. Đối chiếu với test `offset (the bug…)` trong `apps/api/src/transactions/transactions.service.spec.ts`.
-2. Đọc `applyHead` trong `apps/web/src/realtime/transaction-sync.ts`. Giải thích khi nào merge, khi nào reset (hole), và vì sao không replace như `OrderSync`.
-3. Trả lời câu interview 2, 7, 11 trong [fintech/10](fintech/10-cursor-pagination.md) mà không nhìn doc.
+1. Chạy `pnpm demo:socketio` + `pnpm --filter @fintech/socketio-demo frames`, đọc tên từng frame (`0`, `40`, `430`, `42`, `2`/`3`) không nhìn doc.
+2. Đọc test "THE TRAP" trong `apps/socketio-demo/src/demo.test.ts`. Nói ba cách chặn lệnh gửi muộn và cách nào đúng nhất.
+3. Điền bảng so sánh trong [fintech/11](fintech/11-production-considerations.md) theo trí nhớ: Socket.IO thay được lesson nào, không thay được lesson nào.

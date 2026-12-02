@@ -18,7 +18,8 @@
     "db:up": "docker compose up -d --wait",
     "db:migrate": "pnpm --filter @fintech/api db:migrate",
     "db:deploy": "pnpm --filter @fintech/api db:deploy",
-    "db:seed": "pnpm --filter @fintech/api db:seed"
+    "db:seed": "pnpm --filter @fintech/api db:seed",
+    "demo:socketio": "pnpm --filter @fintech/socketio-demo server"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -1,6 +1,6 @@
 # Lesson 12 — Cursor pagination + infinite scroll + đồng bộ REST/WS
 
-- **Commit:** (chờ commit)
+- **Commit:** `641f95c`
 - **Kiến thức:** [fintech/10-cursor-pagination](../fintech/10-cursor-pagination.md)
 
 ## Mục tiêu

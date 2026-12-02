@@ -24,6 +24,7 @@ I use Claude Code to implement, but I must understand everything. Never blindly 
 pnpm dev        pnpm test        pnpm lint        pnpm typecheck        pnpm build        pnpm format
 # web http://localhost:5173  (proxies /api → api)
 # api http://localhost:4000/api  (port 3000 is taken on this machine)
+# socketio-demo http://localhost:3001  (pnpm demo:socketio, Lesson 13)
 docker compose up -d   # Postgres (from Lesson 06)
 ```
 

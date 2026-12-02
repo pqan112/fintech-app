@@ -74,6 +74,11 @@
 {"type":"entity","name":"Pitfall-Cursor-Timestamp-Precision","entityType":"Pitfall","observations":["Postgres timestamptz defaults to microseconds, JS Date has ms: cursor rounds and pages skip/repeat rows","Fix: @db.Timestamptz(3) for created_at"]}
 {"type":"entity","name":"Pitfall-Sort-Key-Without-Tiebreaker","entityType":"Pitfall","observations":["Sorting/cursoring by createdAt alone loses or repeats rows sharing a millisecond; id tie-breaker required; seed creates ~10% ties to exercise it"]}
 {"type":"entity","name":"Pitfall-Importing-Test-File-Helper","entityType":"Pitfall","observations":["Importing a helper from another *.test.ts file re-runs that file's tests; put helpers in realtime/testing/"]}
+{"type":"entity","name":"Lesson-13","entityType":"Lesson","observations":["Socket.IO comparison: isolated package apps/socketio-demo (port 3001, socket.io 4.8.4, Node 24 type stripping, no build)","Server with rooms, acks, manual validation, optional connectionStateRecovery; CLI client; raw-frames.ts prints Engine.IO/Socket.IO frames over plain WebSocket + polling","Measured: price frame 183 B (our envelope) vs 85 B (Socket.IO); socket.io-client esm gzip 13.0 KB; order emitted offline arrived 6998 ms late","Tests: socketio-demo 10, others unchanged (shared 44, api 105, web 152). Completed 2026-12-02"]}
+{"type":"entity","name":"Decision-SocketIO-Demo-Isolated","entityType":"Decision","observations":["Socket.IO lives only in apps/socketio-demo, no @fintech/shared import, main app untouched","Why: fair protocol comparison; main app keeps native ws + own protocol (seq, zod, snapshot)"]}
+{"type":"entity","name":"Concept-SocketIO-Send-Buffer","entityType":"Concept","observations":["socket.io-client buffers emits while disconnected and sends them on reconnect, without error","Fintech risk: stale orders; fix by checking connected / volatile / server rejecting old createdAt"]}
+{"type":"entity","name":"Pitfall-Windows-Pnpm-Child-Process","entityType":"Pitfall","observations":["Stopping a background \"pnpm server\" task on Windows leaves the node child running (EADDRINUSE); stop the node PID itself"]}
+{"type":"entity","name":"Pitfall-SocketIO-Recovered-Undefined","entityType":"Pitfall","observations":["Client socket.recovered is undefined (not false) when the server has no connectionStateRecovery"]}
 {"type":"relation","from":"Lesson-02","to":"Lesson-01","relationType":"builds on"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Zod-Validation","relationType":"implements"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Own-Protocol-Dispatch","relationType":"implements"}
@@ -151,3 +156,8 @@
 {"type":"relation","from":"Lesson-12","to":"Pitfall-Cursor-Timestamp-Precision","relationType":"handles"}
 {"type":"relation","from":"Lesson-12","to":"Pitfall-Sort-Key-Without-Tiebreaker","relationType":"handles"}
 {"type":"relation","from":"Lesson-12","to":"Pitfall-Importing-Test-File-Helper","relationType":"handles"}
+{"type":"relation","from":"Lesson-13","to":"Lesson-12","relationType":"builds on"}
+{"type":"relation","from":"Lesson-13","to":"Decision-SocketIO-Demo-Isolated","relationType":"implements"}
+{"type":"relation","from":"Lesson-13","to":"Concept-SocketIO-Send-Buffer","relationType":"demonstrates"}
+{"type":"relation","from":"Lesson-13","to":"Pitfall-Windows-Pnpm-Child-Process","relationType":"handles"}
+{"type":"relation","from":"Lesson-13","to":"Pitfall-SocketIO-Recovered-Undefined","relationType":"handles"}
