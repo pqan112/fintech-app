@@ -1,6 +1,6 @@
 # Lesson 07 — Zustand + external store + useSyncExternalStore
 
-- **Commit:** (chờ commit)
+- **Commit:** `61d4630`
 - **Kiến thức:** [fintech/08-react-external-store](../fintech/08-react-external-store.md) (phần Lesson 07)
 
 ## Mục tiêu

@@ -10,8 +10,12 @@ import type {
 export interface MarketRow {
   quote?: PriceUpdate;
   lastTrade?: TradeCreated;
+  /** Lesson 08: newest first, at most RECENT_TRADES_LIMIT (for the trade-table widget). */
+  recentTrades?: readonly TradeCreated[];
   book?: OrderBookUpdate;
 }
+
+export const RECENT_TRADES_LIMIT = 20;
 
 export interface MarketState {
   rows: Partial<Record<MarketSymbol, MarketRow>>;
@@ -34,10 +38,15 @@ export const useMarketStore = create<MarketState>()(() => INITIAL);
  * selective subscriptions work: a component selecting rows.ETHUSDT.quote sees the same
  * object after a BTC tick, so it does not re-render.
  */
-function patchRow(symbol: MarketSymbol, patch: MarketRow): void {
-  useMarketStore.setState((s) => ({
-    rows: { ...s.rows, [symbol]: { ...s.rows[symbol], ...patch } },
-  }));
+function patchRow(
+  symbol: MarketSymbol,
+  patch: MarketRow | ((row: MarketRow | undefined) => MarketRow),
+): void {
+  useMarketStore.setState((s) => {
+    const row = s.rows[symbol];
+    const changes = typeof patch === 'function' ? patch(row) : patch;
+    return { rows: { ...s.rows, [symbol]: { ...row, ...changes } } };
+  });
 }
 
 /**
@@ -46,7 +55,12 @@ function patchRow(symbol: MarketSymbol, patch: MarketRow): void {
  */
 export const marketActions = {
   applyPrice: (quote: PriceUpdate) => patchRow(quote.symbol, { quote }),
-  applyTrade: (lastTrade: TradeCreated) => patchRow(lastTrade.symbol, { lastTrade }),
+  applyTrade: (trade: TradeCreated) =>
+    patchRow(trade.symbol, (row) => ({
+      lastTrade: trade,
+      // New array (immutable) capped at the limit: memory stays bounded at 1000 msg/s.
+      recentTrades: [trade, ...(row?.recentTrades ?? [])].slice(0, RECENT_TRADES_LIMIT),
+    })),
   applyBook: (book: OrderBookUpdate) => patchRow(book.symbol, { book }),
   /** Lesson 06: a REST snapshot REPLACES the quote and book it carries (no merge). */
   applySnapshot: ({ symbol, quote, book }: MarketSnapshotResponse) =>
@@ -59,3 +73,5 @@ export const useQuote = (symbol: MarketSymbol) => useMarketStore((s) => s.rows[s
 export const useLastTrade = (symbol: MarketSymbol) =>
   useMarketStore((s) => s.rows[symbol]?.lastTrade);
 export const useBook = (symbol: MarketSymbol) => useMarketStore((s) => s.rows[symbol]?.book);
+export const useRecentTrades = (symbol: MarketSymbol) =>
+  useMarketStore((s) => s.rows[symbol]?.recentTrades);

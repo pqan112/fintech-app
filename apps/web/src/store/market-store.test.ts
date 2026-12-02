@@ -1,6 +1,7 @@
 import type { MarketSymbol, PriceUpdate } from '@fintech/shared';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { marketActions, useMarketStore } from './market-store';
+import type { TradeCreated } from '@fintech/shared';
+import { RECENT_TRADES_LIMIT, marketActions, useMarketStore } from './market-store';
 
 const quote = (symbol: MarketSymbol, price: string): PriceUpdate => ({
   symbol,
@@ -56,6 +57,24 @@ describe('market store (Lesson 07)', () => {
     const row = useMarketStore.getState().rows.BTCUSDT;
     expect(row?.quote?.price).toBe('1.00');
     expect(row?.lastTrade?.tradeId).toBe('t1');
+  });
+
+  it('recentTrades keeps the newest trades first, capped (Lesson 08)', () => {
+    const trade = (n: number): TradeCreated => ({
+      tradeId: `t${n}`,
+      symbol: 'SOLUSDT',
+      price: '1.00',
+      quantity: '1',
+      side: 'SELL',
+    });
+    for (let n = 1; n <= RECENT_TRADES_LIMIT + 5; n++) marketActions.applyTrade(trade(n));
+    const trades = useMarketStore.getState().rows.SOLUSDT?.recentTrades ?? [];
+    expect(trades).toHaveLength(RECENT_TRADES_LIMIT);
+    expect(trades[0]?.tradeId).toBe(`t${RECENT_TRADES_LIMIT + 5}`);
+    expect(trades.at(-1)?.tradeId).toBe('t6');
+    // A new trade makes a new array: the trade-table selector sees a change.
+    marketActions.applyTrade(trade(99));
+    expect(useMarketStore.getState().rows.SOLUSDT?.recentTrades).not.toBe(trades);
   });
 
   it('applySnapshot replaces quote/book it carries, keeps what it does not (null)', () => {

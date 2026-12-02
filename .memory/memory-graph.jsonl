@@ -43,6 +43,12 @@
 {"type":"entity","name":"Decision-Row-Level-Immutable-Update","entityType":"Decision","observations":["patchRow keeps other rows by reference. Why: Object.is selectors skip untouched rows = selective subscription"]}
 {"type":"entity","name":"Decision-Render-Count-At-Commit","entityType":"Decision","observations":["useRenderCount counts in useEffect (commit) and never notifies. Why: render-body counting double-counts in StrictMode; notifying would loop"]}
 {"type":"entity","name":"Pitfall-Selector-New-Object","entityType":"Pitfall","observations":["Selector returning a new object/array makes useSyncExternalStore loop (\"getSnapshot should be cached\"). Return primitives or existing references, or useShallow"]}
+{"type":"entity","name":"Lesson-08","entityType":"Lesson","observations":["Server-driven UI: GET /api/layout?variant=default|compact|broken returns { version:1, variant, widgets:[{id,component,props}] }","packages/shared/src/rest/layout.ts: WidgetSchema (discriminated union on component), parseWidget/parseLayout validate per widget","web features/sdui: registry (mapped type), DynamicDashboard, FallbackWidget, WidgetErrorBoundary; widgets metric-card, order-book, trade-table, chart (placeholder until Lesson 11)","market-store gained recentTrades (20 newest per symbol) for trade-table","Tests: shared 32, api 74, web 83. Completed 2026-12-02"]}
+{"type":"entity","name":"Decision-SDUI-Closed-Schema-Registry","entityType":"Decision","observations":["Server sends only { component, props }; client maps names via a static registry. Never HTML, never dynamic import. Why: a trading page has order/withdraw rights, arbitrary HTML from server/CMS = XSS for every user"]}
+{"type":"entity","name":"Decision-Validate-Per-Widget","entityType":"Decision","observations":["Envelope validated as a whole (version, variant, max 20 widgets) -> on failure use client built-in layout; each widget validated alone -> invalid becomes a fallback slot. Why: one bad widget must not blank the page"]}
+{"type":"entity","name":"Decision-Strict-Widget-Props","entityType":"Decision","observations":["Widget props use z.strictObject (unknown keys rejected) unlike server events (z.object, lenient). Why: a prop the client does not understand means it cannot draw what server meant; keys like html/onClick are red flags. Cost: server needs client-version awareness to add props"]}
+{"type":"entity","name":"Decision-Layout-Over-REST","entityType":"Decision","observations":["Layout is slow-changing config fetched once over REST; widget data still comes from WS store. Layouts are TS constants in api (no DB), typed Widget[] except the deliberately broken variant"]}
+{"type":"entity","name":"Pitfall-TS-Override-Class-Component","entityType":"Pitfall","observations":["noImplicitOverride: React class components (error boundary) need override on state, render, componentDidCatch (TS4114)"]}
 {"type":"relation","from":"Lesson-02","to":"Lesson-01","relationType":"builds on"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Zod-Validation","relationType":"implements"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Own-Protocol-Dispatch","relationType":"implements"}
@@ -89,3 +95,9 @@
 {"type":"relation","from":"Lesson-07","to":"Decision-Row-Level-Immutable-Update","relationType":"implements"}
 {"type":"relation","from":"Lesson-07","to":"Decision-Render-Count-At-Commit","relationType":"implements"}
 {"type":"relation","from":"Lesson-07","to":"Pitfall-Selector-New-Object","relationType":"handles"}
+{"type":"relation","from":"Lesson-08","to":"Lesson-07","relationType":"builds on"}
+{"type":"relation","from":"Lesson-08","to":"Decision-SDUI-Closed-Schema-Registry","relationType":"implements"}
+{"type":"relation","from":"Lesson-08","to":"Decision-Validate-Per-Widget","relationType":"implements"}
+{"type":"relation","from":"Lesson-08","to":"Decision-Strict-Widget-Props","relationType":"implements"}
+{"type":"relation","from":"Lesson-08","to":"Decision-Layout-Over-REST","relationType":"implements"}
+{"type":"relation","from":"Lesson-08","to":"Pitfall-TS-Override-Class-Component","relationType":"handles"}

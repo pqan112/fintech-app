@@ -5,8 +5,8 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Trạng thái hiện tại
 
-- **Lesson đang làm:** — (07 xong, chờ commit)
-- **Lesson tiếp theo:** 08 — Server-driven UI
+- **Lesson đang làm:** — (08 xong, chờ commit)
+- **Lesson tiếp theo:** 09 — High-frequency: batching/coalescing/throttling
 - **Chạy app:** `pnpm db:up` (Postgres ở cổng **5433**) → `pnpm dev` → web http://localhost:5173, api http://localhost:4000/api, ws ws://localhost:4000/ws
 
 ## Roadmap
@@ -20,8 +20,8 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 | 04  | Connection lifecycle + reconnect + backoff + jitter            | ✅ done              | [L04](lessons/lesson-04-reconnect.md) · [03](fintech/03-reconnection.md)                                                         | `0e2392d` |
 | 05  | Sequence numbers + gap detection + replay                      | ✅ done              | [L05](lessons/lesson-05-sequence-replay.md) · [04](fintech/04-sequence-and-replay.md)                                            | `e3abd55` |
 | 06  | REST snapshot + WS incremental (Postgres + Prisma)             | ✅ done              | [L06](lessons/lesson-06-rest-snapshot.md) · [05](fintech/05-rest-websocket-sync.md)                                              | `ff1168e` |
-| 07  | Zustand + external store + useSyncExternalStore                | ✅ done (chờ commit) | [L07](lessons/lesson-07-external-store.md) · [08](fintech/08-react-external-store.md)                                            |           |
-| 08  | Server-driven UI                                               | ⬜ todo              | 06-dynamic-ui                                                                                                                    |           |
+| 07  | Zustand + external store + useSyncExternalStore                | ✅ done              | [L07](lessons/lesson-07-external-store.md) · [08](fintech/08-react-external-store.md)                                            | `61d4630` |
+| 08  | Server-driven UI                                               | ✅ done (chờ commit) | [L08](lessons/lesson-08-server-driven-ui.md) · [06](fintech/06-dynamic-ui.md)                                                    |           |
 | 09  | High-frequency: batching/coalescing/throttling                 | ⬜ todo              | 07-websocket-performance                                                                                                         |           |
 | 10  | Rendering perf + selective subscriptions + virtualization      | ⬜ todo              | 08-react-external-store                                                                                                          |           |
 | 11  | requestAnimationFrame + chart                                  | ⬜ todo              | 09-request-animation-frame                                                                                                       |           |
@@ -30,6 +30,33 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 | 14  | Production considerations + final review                       | ⬜ todo              | 11-production-considerations                                                                                                     |           |
 
 ## Nhật ký
+
+### 2026-12-02 — Lesson 08
+
+**Đã làm**
+
+- Shared: `rest/layout.ts`, gồm `WidgetSchema` (props strict, có giới hạn), `LayoutDocumentSchema`, `parseWidget` / `parseLayout` (validate từng widget).
+- Api: `LayoutModule`, `GET /api/layout?variant=default|compact|broken`, layout là hằng số TS.
+- Web: `features/sdui/` (registry, `DynamicDashboard`, `FallbackWidget`, `WidgetErrorBoundary`, 4 widget), `getUnknownJson`, `fetchLayout`, `recentTrades` trong market store.
+- Test: shared 32 (+7), api 74 (+5), web 83 (+1). Typecheck, lint, build pass. Smoke API qua proxy pass. Dashboard **chưa** được xem trong trình duyệt thật.
+
+**Quyết định quan trọng**
+
+- `recentTrades` (20 trade/symbol) cho `trade-table`, chart là placeholder, layout là hằng số TS (user đồng ý cả ba mặc định).
+- Validate từng widget: widget sai thì fallback ô đó. Envelope sai hoặc lỗi mạng thì dùng built-in layout.
+- Props `z.strictObject` (khác event lenient): key lạ như `html` / `onClick` thì từ chối, hiện fallback.
+- Registry là mapped type, thiếu component là lỗi compile. Error boundary viết tay, không thêm dependency.
+- Layout qua REST. Dữ liệu trong widget vẫn từ store WS.
+
+**Câu hỏi của user trong buổi học**
+
+- (không có)
+
+**Chưa làm / để sau**
+
+- Chart thật (Lesson 11). `TradeTable` render lại theo mỗi trade (Lesson 09 batching).
+- Đẩy layout mới qua WS (`LAYOUT_CHANGED`), `minClientVersion`, layout trong DB/CMS: để bài tập trong doc 06.
+- Chưa có test render React (vẫn chưa có jsdom/testing-library). Registry được kiểm bằng typecheck, fallback được kiểm ở mức parser.
 
 ### 2026-12-02 — Lesson 07
 
@@ -237,6 +264,6 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Ôn lại nhanh trước buổi sau
 
-1. Mở bảng **Renders** ở 1000 msg/s. Giải thích vì sao `OrdersTable` đứng yên còn `MarketRow:BTCUSDT` chạy ([fintech/08](fintech/08-react-external-store.md), "Core concept").
-2. Đọc `patchRow` trong `apps/web/src/store/market-store.ts` và `createExternalStore`. Trả lời: nếu mutate thay vì tạo object mới thì UI ra sao?
-3. Làm bài tập 1 và 5 trong doc 08. Trả lời câu interview 2, 3, 5 mà không nhìn doc.
+1. Bấm variant **broken**. Với từng ô đỏ, chỉ ra dòng nào trong `packages/shared/src/rest/layout.ts` đã từ chối nó ([fintech/06](fintech/06-dynamic-ui.md), "Hai mức lỗi").
+2. Đọc `apps/web/src/features/sdui/registry.tsx`. Giải thích vì sao cần cast và vì sao cast đó an toàn.
+3. Làm bài tập 1 và 3 trong doc 06. Trả lời câu interview 2, 4, 5 mà không nhìn doc.

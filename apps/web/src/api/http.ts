@@ -11,9 +11,17 @@ export interface Schema<T> {
  * match the contract, so callers only ever see well-typed data (or an error to retry).
  */
 export async function getJson<T>(url: string, schema: Schema<T>, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(url, { signal });
-  if (!res.ok) throw new Error(`GET ${url} failed: ${res.status}`);
-  const result = schema.safeParse(await res.json());
+  const result = schema.safeParse(await getUnknownJson(url, signal));
   if (!result.success) throw new Error(`GET ${url}: response does not match the contract`);
   return result.data;
+}
+
+/**
+ * GET + status check, body NOT validated: typed unknown so the caller must validate it.
+ * Lesson 08 uses it because a layout is validated widget by widget, not all-or-nothing.
+ */
+export async function getUnknownJson(url: string, signal?: AbortSignal): Promise<unknown> {
+  const res = await fetch(url, { signal });
+  if (!res.ok) throw new Error(`GET ${url} failed: ${res.status}`);
+  return (await res.json()) as unknown;
 }

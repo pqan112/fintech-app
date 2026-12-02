@@ -92,3 +92,30 @@ body {
   padding: 2px 12px;
   text-align: right;
 }
+
+/* Lesson 08: server-driven dashboard */
+.widget-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px;
+}
+
+.widget {
+  border: 1px solid #2b3139;
+  border-radius: 4px;
+  padding: 8px;
+}
+
+.widget.fallback {
+  border-style: dashed;
+  border-color: #f6465d;
+}
+
+.metric-value {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel + .panel {
+  margin-top: 16px;
+}

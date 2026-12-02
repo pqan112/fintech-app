@@ -3,6 +3,7 @@ import { SYMBOLS } from '@fintech/shared';
 import { fetchHealth } from './api/health';
 import { startRealtime } from './realtime/runtime';
 import { ConnectionPanel } from './features/connection/ConnectionPanel';
+import { DynamicDashboard } from './features/sdui/DynamicDashboard';
 
 type ApiStatus =
   { kind: 'loading' } | { kind: 'ok'; at: string } | { kind: 'error'; message: string };
@@ -33,6 +34,7 @@ export function App() {
         {api.kind === 'ok' && <span className="ok">ok ({api.at})</span>}
         {api.kind === 'error' && <span className="error">{api.message}</span>}
       </p>
+      <DynamicDashboard />
       <ConnectionPanel />
     </main>
   );
