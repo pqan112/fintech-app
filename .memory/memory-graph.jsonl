@@ -84,6 +84,9 @@
 {"type":"entity","name":"DropFramesForSlowConsumer","entityType":"Decision","observations":["Drop stream frames instead of unbounded buffering or slowing the producer","Safe only because every stream has seq: client detects gap and resyncs (Lesson 05/06)"]}
 {"type":"entity","name":"WindowsEventLoopLagBaseline","entityType":"Pitfall","observations":["monitorEventLoopDelay reports ~15ms p50 on idle Windows due to timer resolution; compare against machine baseline"]}
 {"type":"entity","name":"HeartbeatBeatsSlowTerminate","entityType":"Pitfall","observations":["A client that stops reading also stops answering ping, so heartbeat usually terminates it before the 8MB limit"]}
+{"type":"entity","name":"Migration-SocketIO","entityType":"Lesson","observations":["After Lesson 14, branch refactor/socketio, 2026-12-02, commit pending","Commands = one Socket.IO event each + ack; server push = single event \"event\" with seq envelope; rooms for subscriptions","Client transport 481 -> 338 lines; server realtime 466 -> 556; total src 13202 -> 12918","seq/replay/snapshot/zod unchanged; connectionStateRecovery off; offline commands rejected (no send buffer)"]}
+{"type":"entity","name":"SocketIoOnAnyBypassesUse","entityType":"Pitfall","observations":["socket.onAny listeners run BEFORE socket.use middleware: dispatching via onAny bypassed the rate limit. Use socket.on(type) per command"]}
+{"type":"entity","name":"SocketIoNextTickKick","entityType":"Pitfall","observations":["Socket.IO runs listeners on process.nextTick; disconnecting synchronously in middleware drops already-accepted commands. Defer kick with setImmediate"]}
 {"type":"relation","from":"Lesson-02","to":"Lesson-01","relationType":"builds on"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Zod-Validation","relationType":"implements"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Own-Protocol-Dispatch","relationType":"implements"}
@@ -171,3 +174,6 @@
 {"type":"relation","from":"Lesson-14","to":"WindowsEventLoopLagBaseline","relationType":"discovers"}
 {"type":"relation","from":"Lesson-14","to":"HeartbeatBeatsSlowTerminate","relationType":"discovers"}
 {"type":"relation","from":"DropFramesForSlowConsumer","to":"Lesson-05","relationType":"relies on"}
+{"type":"relation","from":"Migration-SocketIO","to":"SocketIoOnAnyBypassesUse","relationType":"discovers"}
+{"type":"relation","from":"Migration-SocketIO","to":"SocketIoNextTickKick","relationType":"discovers"}
+{"type":"relation","from":"Migration-SocketIO","to":"Lesson-14","relationType":"follows"}

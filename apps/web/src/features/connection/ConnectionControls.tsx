@@ -1,18 +1,16 @@
 import { useState, type FormEvent } from 'react';
-import { useConnectionStore, useHasSocket, useIsOpen } from '../../store/connection-store';
+import { useConnectionStore, useIsOpen } from '../../store/connection-store';
 import { useRenderCount } from '../../store/metrics-store';
 import { realtime } from '../../realtime/runtime';
 
 /**
- * Buttons. They select booleans (useIsOpen / useHasSocket / frozen), so they re-render when
+ * Buttons. They select booleans (useIsOpen / isDisconnected), so they re-render when
  * a button must become enabled or disabled, not when the RTT or a price changes.
  */
 export function ConnectionControls() {
   useRenderCount('ConnectionControls');
   const isDisconnected = useConnectionStore((s) => s.connection.state === 'DISCONNECTED');
-  const frozen = useConnectionStore((s) => s.connection.frozen);
   const open = useIsOpen();
-  const hasSocket = useHasSocket();
   const [text, setText] = useState('hello');
 
   const onSubmit = (e: FormEvent) => {
@@ -43,11 +41,8 @@ export function ConnectionControls() {
         <button onClick={realtime.simulateNetworkFailure} disabled={!open}>
           Simulate Network Failure
         </button>
-        <button onClick={realtime.freeze} disabled={!hasSocket || frozen}>
-          Freeze (half-open)
-        </button>
         <span className="muted">
-          kill the socket (1006) · go silent until the heartbeat notices
+          server closes the transport → "transport close" → Socket.IO reconnects by itself
         </span>
       </div>
     </>
@@ -67,7 +62,8 @@ export function AbuseControls() {
         Spam 200 commands
       </button>
       <span className="muted">
-        burst 40 then RATE_LIMITED · 100 refused in a row → close 1008 → reconnect
+        burst 40, then one RATE_LIMITED · 100 refused in a row → "io server disconnect" (no
+        auto-reconnect: press Connect)
       </span>
     </div>
   );
@@ -78,9 +74,6 @@ export function BadFrameControls() {
   const open = useIsOpen();
   return (
     <div className="row">
-      <button onClick={() => realtime.sendBadFrame('bad-json')} disabled={!open}>
-        Invalid JSON
-      </button>
       <button onClick={() => realtime.sendBadFrame('unknown-type')} disabled={!open}>
         Unknown type
       </button>

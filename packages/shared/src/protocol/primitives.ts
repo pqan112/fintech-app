@@ -17,9 +17,6 @@ export const MarketSymbolSchema = z.enum(SYMBOLS);
 /** ISO-8601 UTC, exactly what Date.prototype.toISOString() produces. */
 export const IsoTimestampSchema = z.iso.datetime();
 
-/** Client-chosen id that the server copies into its reply, so a reply can be matched to its command. */
-export const RequestIdSchema = z.string().min(1).max(64);
-
 export const TradeSideSchema = z.enum(['BUY', 'SELL']);
 export type TradeSide = z.infer<typeof TradeSideSchema>;
 

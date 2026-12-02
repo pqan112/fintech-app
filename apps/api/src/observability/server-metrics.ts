@@ -1,7 +1,6 @@
 import { Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import type { ServerMetricsResponse } from '@fintech/shared';
-import type { ConnectionObserver } from '../realtime/client-connection.js';
 
 /** A running total plus "how many in the last full second" (same idea as the web metrics). */
 class Rate {
@@ -32,7 +31,7 @@ const MB = 1024 * 1024;
  * exactly that delay. It is the first number to look at when "prices are late".
  */
 @Injectable()
-export class ServerMetrics implements ConnectionObserver, OnModuleInit, OnModuleDestroy {
+export class ServerMetrics implements OnModuleInit, OnModuleDestroy {
   private readonly startedAt = Date.now();
   private readonly framesIn = new Rate();
   private readonly framesOut = new Rate();
@@ -58,7 +57,7 @@ export class ServerMetrics implements ConnectionObserver, OnModuleInit, OnModule
     this.histogram?.disable();
   }
 
-  // ---- ConnectionObserver (called by ClientConnection) ----
+  // ---- outgoing (Engine.IO packetCreate, ConnectionRegistry) ----
   sent(bytes: number): void {
     this.framesOut.add();
     this.bytesOut.add(bytes);

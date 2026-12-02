@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { parseClientCommand, parseServerEvent } from './parse.js';
+import { parseCommand, parseCommandAck, parseServerEvent } from './parse.js';
 
-const frame = (value: unknown) => JSON.stringify(value);
+/** Socket.IO hands us decoded values, so "a frame" is just the object itself. */
+const frame = (value: unknown) => value;
 const ORDER = {
   id: '6f1c2b8e-0000-4000-8000-000000000001',
   symbol: 'BTCUSDT',
@@ -53,9 +54,6 @@ describe('parseServerEvent', () => {
         epoch: 'e1',
       }),
       envelope('SERVER_TIME', { serverTime: '2026-12-01T10:00:00.000Z' }),
-      envelope('SUBSCRIBED', { requestId: 'r1', subscriptions: ['BTCUSDT'] }),
-      envelope('UNSUBSCRIBED', { requestId: 'r2', subscriptions: [] }),
-      envelope('ECHO', { requestId: 'r3', text: 'hi' }),
       envelope('TRADE_CREATED', {
         tradeId: 't1',
         symbol: 'ETHUSDT',
@@ -69,17 +67,7 @@ describe('parseServerEvent', () => {
         asks: [{ price: '150.02', quantity: '1.10' }],
       }),
       envelope('SIMULATOR_STATUS', { rate: 100 }),
-      envelope('SIMULATOR_STATUS', { rate: 1000, requestId: 'r4' }),
-      envelope('ERROR', { code: 'INVALID_JSON', message: 'bad' }),
-      envelope('PONG', { requestId: 'r5' }),
-      envelope('REPLAY_COMPLETE', { requestId: 'r6', symbol: 'BTCUSDT', fromSeq: 5, toSeq: 9 }),
-      envelope('REPLAY_COMPLETE', { requestId: 'r7', symbol: 'BTCUSDT', fromSeq: 1, toSeq: 0 }),
-      envelope('REPLAY_UNAVAILABLE', {
-        requestId: 'r8',
-        symbol: 'SOLUSDT',
-        oldestSeq: 1001,
-        lastSeq: 3000,
-      }),
+      envelope('ERROR', { code: 'RATE_LIMITED', message: 'slow down' }),
       { ...envelope('ORDER_UPDATED', ORDER), stream: 'orders' },
     ];
     for (const sample of samples) expect(parseServerEvent(frame(sample)).ok).toBe(true);
@@ -94,9 +82,9 @@ describe('parseServerEvent', () => {
     });
     expect(parseServerEvent(frame({ ...price, stream: 'control' })).ok).toBe(false);
     expect(parseServerEvent(frame({ ...price, stream: 'market:DOGEUSDT' })).ok).toBe(false);
-    const pong = envelope('PONG', { requestId: 'r1' });
-    expect(parseServerEvent(frame({ ...pong, stream: 'market:BTCUSDT' })).ok).toBe(false);
-    const noStream: Partial<typeof pong> = { ...pong };
+    const time = envelope('SERVER_TIME', { serverTime: '2026-12-01T10:00:00.000Z' });
+    expect(parseServerEvent(frame({ ...time, stream: 'market:BTCUSDT' })).ok).toBe(false);
+    const noStream: Partial<typeof time> = { ...time };
     delete noStream.stream;
     expect(parseServerEvent(frame(noStream)).ok).toBe(false);
     // Lesson 06: an order change must be on "orders", nowhere else.
@@ -147,10 +135,10 @@ describe('parseServerEvent', () => {
     expect(parseServerEvent(frame(noSeq)).ok).toBe(false);
   });
 
-  it('reports INVALID_JSON for a non-JSON frame', () => {
-    expect(parseServerEvent('not json')).toEqual({
+  it('treats a value that is not an object as INVALID_MESSAGE', () => {
+    expect(parseServerEvent('not an object')).toMatchObject({
       ok: false,
-      error: { code: 'INVALID_JSON', message: 'Frame is not valid JSON' },
+      error: { code: 'INVALID_MESSAGE' },
     });
   });
 
@@ -169,90 +157,88 @@ describe('parseServerEvent', () => {
   });
 });
 
-describe('parseClientCommand', () => {
+describe('parseCommand (Socket.IO: event name = type, first argument = payload)', () => {
   it('accepts a valid SUBSCRIBE', () => {
-    const result = parseClientCommand(
-      frame({ type: 'SUBSCRIBE', requestId: 'r1', payload: { symbols: ['BTCUSDT', 'SOLUSDT'] } }),
-    );
-    expect(result).toEqual({
+    expect(parseCommand('SUBSCRIBE', { symbols: ['BTCUSDT', 'SOLUSDT'] })).toEqual({
       ok: true,
-      value: { type: 'SUBSCRIBE', requestId: 'r1', payload: { symbols: ['BTCUSDT', 'SOLUSDT'] } },
+      value: { type: 'SUBSCRIBE', payload: { symbols: ['BTCUSDT', 'SOLUSDT'] } },
     });
   });
 
-  it('rejects an empty symbol list and keeps the requestId in the error', () => {
-    const result = parseClientCommand(
-      frame({ type: 'SUBSCRIBE', requestId: 'r9', payload: { symbols: [] } }),
-    );
-    expect(result).toMatchObject({
+  it('rejects an empty symbol list', () => {
+    expect(parseCommand('SUBSCRIBE', { symbols: [] })).toMatchObject({
       ok: false,
-      error: { code: 'INVALID_MESSAGE', requestId: 'r9' },
+      error: { code: 'INVALID_MESSAGE' },
     });
   });
 
   it('accepts SET_RATE only for one of MARKET_RATES', () => {
-    const setRate = (rate: unknown) =>
-      parseClientCommand(frame({ type: 'SET_RATE', requestId: 'r5', payload: { rate } }));
-    expect(setRate(500)).toEqual({
+    expect(parseCommand('SET_RATE', { rate: 500 })).toEqual({
       ok: true,
-      value: { type: 'SET_RATE', requestId: 'r5', payload: { rate: 500 } },
+      value: { type: 'SET_RATE', payload: { rate: 500 } },
     });
     for (const bad of [7, 0, -1, 1e9, '100', null]) {
-      expect(setRate(bad)).toMatchObject({
+      expect(parseCommand('SET_RATE', { rate: bad })).toMatchObject({
         ok: false,
-        error: { code: 'INVALID_MESSAGE', requestId: 'r5' },
-      });
-    }
-  });
-
-  it('accepts the Lesson 04 heartbeat and debug commands', () => {
-    for (const type of ['PING', 'DEBUG_DROP_CONNECTION']) {
-      expect(parseClientCommand(frame({ type, requestId: 'r1', payload: {} }))).toEqual({
-        ok: true,
-        value: { type, requestId: 'r1', payload: {} },
+        error: { code: 'INVALID_MESSAGE' },
       });
     }
   });
 
   it('accepts RESYNC only with a positive integer fromSeq (Lesson 05)', () => {
-    const resync = (fromSeq: unknown) =>
-      parseClientCommand(
-        frame({ type: 'RESYNC', requestId: 'rs', payload: { symbol: 'ETHUSDT', fromSeq } }),
-      );
-    expect(resync(103)).toEqual({
+    expect(parseCommand('RESYNC', { symbol: 'ETHUSDT', fromSeq: 103 }).ok).toBe(true);
+    for (const bad of [0, -1, 1.5, '103', null]) {
+      expect(parseCommand('RESYNC', { symbol: 'ETHUSDT', fromSeq: bad }).ok).toBe(false);
+    }
+  });
+
+  it('reports UNSUPPORTED_TYPE for an unknown or server-only event name', () => {
+    for (const type of ['BUY_EVERYTHING', 'PRICE_UPDATE', 'toString', '__proto__']) {
+      expect(parseCommand(type, {})).toMatchObject({
+        ok: false,
+        error: { code: 'UNSUPPORTED_TYPE' },
+      });
+    }
+  });
+
+  it('treats a payload that is not an object as INVALID_MESSAGE', () => {
+    expect(parseCommand('ECHO', 42)).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_MESSAGE' },
+    });
+    expect(parseCommand('PING', null)).toMatchObject({
+      ok: false,
+      error: { code: 'INVALID_MESSAGE' },
+    });
+  });
+});
+
+describe('parseCommandAck (the client validates the server answer too)', () => {
+  it('accepts both RESYNC outcomes', () => {
+    const replayed = { status: 'replayed', symbol: 'BTCUSDT', fromSeq: 5, toSeq: 9 };
+    const unavailable = {
+      status: 'unavailable',
+      symbol: 'SOLUSDT',
+      oldestSeq: 1001,
+      lastSeq: 3000,
+    };
+    expect(parseCommandAck('RESYNC', { ok: true, data: replayed })).toEqual({
       ok: true,
-      value: { type: 'RESYNC', requestId: 'rs', payload: { symbol: 'ETHUSDT', fromSeq: 103 } },
+      value: { ok: true, data: replayed },
     });
-    for (const bad of [0, -1, 1.5, '103', null]) expect(resync(bad).ok).toBe(false);
+    expect(parseCommandAck('RESYNC', { ok: true, data: unavailable }).ok).toBe(true);
   });
 
-  it('rejects a PONG without requestId (the client could not match it to its PING)', () => {
-    expect(parseServerEvent(frame(envelope('PONG', {}))).ok).toBe(false);
+  it('accepts an error ack', () => {
+    const ack = { ok: false, error: { code: 'RATE_LIMITED', message: 'slow down' } };
+    expect(parseCommandAck('ECHO', ack)).toEqual({ ok: true, value: ack });
   });
 
-  it('rejects a command without requestId', () => {
-    const result = parseClientCommand(frame({ type: 'ECHO', payload: { text: 'hi' } }));
-    expect(result).toMatchObject({ ok: false, error: { code: 'INVALID_MESSAGE' } });
-  });
-
-  it('reports UNSUPPORTED_TYPE for a server-only type sent by a client', () => {
-    const result = parseClientCommand(
-      frame({ type: 'PRICE_UPDATE', requestId: 'r1', payload: {} }),
-    );
-    expect(result).toMatchObject({
-      ok: false,
-      error: { code: 'UNSUPPORTED_TYPE', requestId: 'r1' },
-    });
-  });
-
-  it('treats JSON that is not an object as INVALID_MESSAGE', () => {
-    expect(parseClientCommand('42')).toMatchObject({
-      ok: false,
-      error: { code: 'INVALID_MESSAGE' },
-    });
-    expect(parseClientCommand('null')).toMatchObject({
-      ok: false,
-      error: { code: 'INVALID_MESSAGE' },
-    });
+  it('rejects a reply that does not match the command', () => {
+    expect(
+      parseCommandAck('SUBSCRIBE', { ok: true, data: { subscriptions: ['DOGEUSDT'] } }).ok,
+    ).toBe(false);
+    expect(parseCommandAck('PING', { ok: true, data: {} }).ok).toBe(false);
+    expect(parseCommandAck('ECHO', undefined).ok).toBe(false);
   });
 });

@@ -1,8 +1,11 @@
 import { z } from 'zod';
 import {
-  CLIENT_COMMAND_TYPES,
-  ClientCommandSchema,
+  COMMAND_ACK_SCHEMAS,
+  COMMANDS,
+  isCommandType,
   type ClientCommand,
+  type CommandAck,
+  type CommandType,
 } from './client-commands.js';
 import {
   SERVER_EVENT_TYPES,
@@ -15,54 +18,49 @@ import {
  * Boundary validation. Data from the network is `unknown` until one of these functions
  * says otherwise. They never throw: a bad frame is an expected input, not a bug,
  * so the caller gets a value it must handle.
+ *
+ * Socket.IO migration: the input is a value Socket.IO has already JSON-decoded, not raw text.
+ * Decoding is the library's job now; deciding whether the value is VALID is still ours.
  */
 export type ParseResult<T> = { ok: true; value: T } | { ok: false; error: ProtocolError };
 
-export function parseServerEvent(raw: string): ParseResult<ServerEvent> {
-  return parseFrame(raw, ServerEventSchema, SERVER_EVENT_TYPES);
-}
-
-export function parseClientCommand(raw: string): ParseResult<ClientCommand> {
-  return parseFrame(raw, ClientCommandSchema, CLIENT_COMMAND_TYPES);
-}
-
-function parseFrame<T>(
-  raw: string,
-  schema: z.ZodType<T>,
-  knownTypes: readonly string[],
-): ParseResult<T> {
-  let json: unknown;
-  try {
-    json = JSON.parse(raw);
-  } catch {
-    return fail({ code: 'INVALID_JSON', message: 'Frame is not valid JSON' });
-  }
-
-  const result = schema.safeParse(json);
+/** A pushed 'event' frame (server → client). */
+export function parseServerEvent(value: unknown): ParseResult<ServerEvent> {
+  const result = ServerEventSchema.safeParse(value);
   if (result.success) return { ok: true, value: result.data };
-
-  // Best effort: copy the requestId back so the sender can match the error to its command.
-  const requestId = readString(json, 'requestId');
-  const type = readString(json, 'type');
-  if (type !== undefined && !knownTypes.includes(type)) {
-    return fail({
-      code: 'UNSUPPORTED_TYPE',
-      message: `Unsupported type "${type.slice(0, 64)}"`,
-      requestId,
-    });
+  const type = readType(value);
+  if (type !== undefined && !(SERVER_EVENT_TYPES as readonly string[]).includes(type)) {
+    return fail('UNSUPPORTED_TYPE', `Unsupported type "${type.slice(0, 64)}"`);
   }
-  return fail({ code: 'INVALID_MESSAGE', message: z.prettifyError(result.error), requestId });
+  return fail('INVALID_MESSAGE', z.prettifyError(result.error));
 }
 
-function fail(error: ProtocolError): { ok: false; error: ProtocolError } {
-  // Drop an undefined requestId so the error serialises cleanly.
-  if (error.requestId === undefined) delete error.requestId;
-  return { ok: false, error };
+/** A command (client → server): the Socket.IO event name is the type, its first argument the payload. */
+export function parseCommand(type: string, payload: unknown): ParseResult<ClientCommand> {
+  if (!isCommandType(type))
+    return fail('UNSUPPORTED_TYPE', `Unsupported type "${type.slice(0, 64)}"`);
+  const result = COMMANDS[type].payload.safeParse(payload);
+  if (!result.success) return fail('INVALID_MESSAGE', z.prettifyError(result.error));
+  return { ok: true, value: { type, payload: result.data } as ClientCommand };
 }
 
-/** Reads a string field from an unvalidated value; anything else (or a too-long id) gives undefined. */
-function readString(value: unknown, key: string): string | undefined {
+/** The value the server passed to a command's ack (validated on the client). */
+export function parseCommandAck<T extends CommandType>(
+  type: T,
+  value: unknown,
+): ParseResult<CommandAck<T>> {
+  const result = COMMAND_ACK_SCHEMAS[type].safeParse(value);
+  if (result.success) return { ok: true, value: result.data };
+  return fail('INVALID_MESSAGE', z.prettifyError(result.error));
+}
+
+function fail(code: ProtocolError['code'], message: string): { ok: false; error: ProtocolError } {
+  return { ok: false, error: { code, message } };
+}
+
+/** Reads `type` from an unvalidated value; anything else gives undefined. */
+function readType(value: unknown): string | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const field = (value as Record<string, unknown>)[key];
-  return typeof field === 'string' && field.length <= 64 ? field : undefined;
+  const field = (value as Record<string, unknown>).type;
+  return typeof field === 'string' ? field : undefined;
 }

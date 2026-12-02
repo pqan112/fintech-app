@@ -1,5 +1,6 @@
 import {
   marketStream,
+  type MarketStreamEvent,
   type MarketSymbol,
   type OrderBookUpdate,
   type PriceUpdate,
@@ -17,17 +18,18 @@ export interface StreamSnapshot {
 /**
  * Lesson 05: the server side of ONE market stream ("market:BTCUSDT").
  *
- *   append(event) ─► seq + 1 ─► envelope serialised ONCE ─► ring buffer ─► returned frame
+ *   append(event) ─► seq + 1 ─► envelope built ONCE ─► ring buffer ─► returned frame
  *                                                    └────► last-value cache (quote, book)
  *
  * - seq is global for the symbol: every subscriber sees the same number for the same event.
  *   That is what makes replay possible across sockets (a per-connection seq dies with the socket).
- * - The buffer stores the exact frame text, so a replayed frame is byte-identical to the original.
+ * - The buffer stores the frame object (Socket.IO encodes it), so a replayed frame is identical
+ *   to the original: same seq, same timestamp, same payload.
  * - No sockets here: the publisher decides who receives the frame.
  */
 export class MarketStream {
   private seq = 0;
-  private readonly buffer: RingBuffer<string>;
+  private readonly buffer: RingBuffer<MarketStreamEvent>;
   private quote: PriceUpdate | null = null;
   private book: OrderBookUpdate | null = null;
 
@@ -50,15 +52,15 @@ export class MarketStream {
   }
 
   /** Numbers the event, remembers it, returns the frame to send. */
-  append(event: MarketEvent): string {
+  append(event: MarketEvent): MarketStreamEvent {
     this.seq += 1;
-    const frame = JSON.stringify({
+    const frame = {
       type: event.type,
       stream: marketStream(this.symbol),
       seq: this.seq,
       timestamp: this.now().toISOString(),
       payload: event.payload,
-    });
+    } as MarketStreamEvent;
     this.buffer.push(frame);
     if (event.type === 'PRICE_UPDATE') this.quote = event.payload;
     else if (event.type === 'ORDER_BOOK_UPDATE') this.book = event.payload;
@@ -71,7 +73,7 @@ export class MarketStream {
    * - fromSeq > lastSeq + 1: the client talks about seq we never sent (another epoch, or a bug).
    * Returning a PARTIAL replay would be worse than none: the client would believe it is whole.
    */
-  replayFrom(fromSeq: number): string[] | null {
+  replayFrom(fromSeq: number): MarketStreamEvent[] | null {
     if (fromSeq < this.oldestSeq || fromSeq > this.seq + 1) return null;
     return this.buffer.sliceFrom(fromSeq - this.oldestSeq);
   }

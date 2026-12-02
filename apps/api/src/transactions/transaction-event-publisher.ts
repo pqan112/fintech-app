@@ -9,7 +9,7 @@ import { ConnectionRegistry } from '../realtime/connection-registry.js';
  *   OrdersService.fill (after COMMIT) ──► this ──► every open connection
  *
  * Same pattern as OrderEventPublisher: every connection gets the stream from its first frame,
- * seq comes from Postgres (transactions.seq), the frame is serialised once.
+ * seq comes from Postgres (transactions.seq), one broadcast emit.
  * Published after ORDER_UPDATED of the same fill (listeners run in registration order, and
  * OrdersModule registers its publisher first), but the client must not rely on that.
  */
@@ -39,7 +39,7 @@ export class TransactionEventPublisher implements OnModuleInit, OnModuleDestroy 
       timestamp: transaction.transaction.createdAt,
       payload: transaction.transaction,
     };
-    const frame = JSON.stringify(event);
-    for (const connection of this.registry.all()) connection.sendFrame(frame);
+    // One emit to every socket; Socket.IO encodes it once (was: serialise + loop sendFrame).
+    this.registry.broadcast(event);
   }
 }

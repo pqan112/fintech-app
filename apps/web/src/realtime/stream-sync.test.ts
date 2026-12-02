@@ -1,6 +1,11 @@
-import type { MarketSnapshotResponse, MarketSymbol, ServerEvent } from '@fintech/shared';
+import type {
+  MarketSnapshotResponse,
+  MarketSymbol,
+  ResyncReply,
+  ServerEvent,
+} from '@fintech/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CommandInput } from './connection-manager';
+import { CommandError } from './socket-client';
 import { StreamSync, type SyncNotice } from './stream-sync';
 
 const at = '2026-12-01T10:00:00.000Z';
@@ -24,6 +29,14 @@ function control<T extends ServerEvent['type']>(
   return { type, stream: 'control', seq: ++controlSeq, timestamp: at, payload } as ServerEvent;
 }
 
+/** A RESYNC command the test answers by hand: its ack (resolve) or a failure (reject). */
+interface PendingResync {
+  symbol: MarketSymbol;
+  fromSeq: number;
+  resolve: (reply: ResyncReply) => void;
+  reject: (error: Error) => void;
+}
+
 /** A REST request the test answers by hand (resolve / reject), in any order. */
 interface PendingFetch {
   symbol: MarketSymbol;
@@ -41,14 +54,11 @@ function snapshotOf(symbol: MarketSymbol, seq: number, epoch = 'e1'): MarketSnap
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 function setup() {
-  const sent: CommandInput[] = [];
-  let nextId = 0;
+  const resyncs: PendingResync[] = [];
   const fetches: PendingFetch[] = [];
   const sync = new StreamSync(
-    (command) => {
-      sent.push(command);
-      return `req-${++nextId}`;
-    },
+    (symbol, fromSeq) =>
+      new Promise((resolve, reject) => resyncs.push({ symbol, fromSeq, resolve, reject })),
     (symbol, signal) =>
       new Promise((resolve, reject) => fetches.push({ symbol, signal, resolve, reject })),
     { retryDelay: () => 100 },
@@ -60,7 +70,9 @@ function setup() {
   sync.onNotice((n) => notices.push(n));
   sync.onSnapshot((s) => snapshots.push(s));
   const appliedSeqs = () => applied.filter((e) => e.stream !== 'control').map((e) => e.seq);
-  return { sync, sent, applied, notices, appliedSeqs, fetches, snapshots };
+  /** What RESYNC asked for, in order. */
+  const sent = () => resyncs.map(({ symbol, fromSeq }) => ({ symbol, fromSeq }));
+  return { sync, sent, resyncs, applied, notices, appliedSeqs, fetches, snapshots };
 }
 
 describe('StreamSync (Lesson 05)', () => {
@@ -75,7 +87,7 @@ describe('StreamSync (Lesson 05)', () => {
     const { sync, sent, appliedSeqs } = setup();
     [101, 102, 103].forEach((s) => sync.handle(price(s)));
     expect(appliedSeqs()).toEqual([101, 102, 103]);
-    expect(sent).toEqual([]);
+    expect(sent()).toEqual([]);
   });
 
   it('drops duplicates (idempotent apply)', () => {
@@ -89,13 +101,12 @@ describe('StreamSync (Lesson 05)', () => {
     const { sync, sent, notices, appliedSeqs } = setup();
     [101, 102, 104].forEach((s) => sync.handle(price(s)));
     expect(appliedSeqs()).toEqual([101, 102]);
-    expect(sent).toEqual([{ type: 'RESYNC', payload: { symbol: 'BTCUSDT', fromSeq: 103 } }]);
+    expect(sent()).toEqual([{ symbol: 'BTCUSDT', fromSeq: 103 }]);
     expect(notices).toContainEqual({
       kind: 'gap',
       symbol: 'BTCUSDT',
       expected: 103,
       received: 104,
-      requestId: 'req-1',
     });
     expect(sync.getStats().streams.BTCUSDT).toEqual({
       status: 'RECOVERING',
@@ -107,42 +118,30 @@ describe('StreamSync (Lesson 05)', () => {
   it('asks only once while recovering, and holds later live frames', () => {
     const { sync, sent } = setup();
     [101, 104, 105, 106].forEach((s) => sync.handle(price(s)));
-    expect(sent).toHaveLength(1);
+    expect(sent()).toHaveLength(1);
     expect(sync.getStats().streams.BTCUSDT.pending).toBe(3);
   });
 
-  it('replay fills the hole, then held frames apply in order, duplicates skipped', () => {
-    const { sync, appliedSeqs } = setup();
+  it('replay fills the hole, then held frames apply in order, duplicates skipped', async () => {
+    const { sync, resyncs, appliedSeqs } = setup();
     [101, 102, 104, 105].forEach((s) => sync.handle(price(s)));
-    // Server replays 103..105 (104, 105 are copies of what we hold), then REPLAY_COMPLETE.
+    // Server replays 103..105 (104, 105 are copies of what we hold), then acks 'replayed'.
     [103, 104, 105].forEach((s) => sync.handle(price(s)));
-    sync.handle(
-      control('REPLAY_COMPLETE', {
-        requestId: 'req-1',
-        symbol: 'BTCUSDT',
-        fromSeq: 103,
-        toSeq: 105,
-      }),
-    );
+    resyncs[0]!.resolve({ status: 'replayed', symbol: 'BTCUSDT', fromSeq: 103, toSeq: 105 });
+    await flush();
     sync.handle(price(106));
     expect(appliedSeqs()).toEqual([101, 102, 103, 104, 105, 106]);
     expect(sync.getStats()).toMatchObject({ gaps: 1, replays: 1 });
     expect(sync.getStats().streams.BTCUSDT).toEqual({ status: 'LIVE', lastSeq: 106, pending: 0 });
   });
 
-  it('asks again when a hole remains after the replay (a replayed frame was lost)', () => {
-    const { sync, sent } = setup();
+  it('asks again when a hole remains after the replay (a replayed frame was lost)', async () => {
+    const { sync, sent, resyncs } = setup();
     [101, 104].forEach((s) => sync.handle(price(s)));
     sync.handle(price(102)); // 103 got lost on the way
-    sync.handle(
-      control('REPLAY_COMPLETE', {
-        requestId: 'req-1',
-        symbol: 'BTCUSDT',
-        fromSeq: 102,
-        toSeq: 104,
-      }),
-    );
-    expect(sent[1]).toEqual({ type: 'RESYNC', payload: { symbol: 'BTCUSDT', fromSeq: 103 } });
+    resyncs[0]!.resolve({ status: 'replayed', symbol: 'BTCUSDT', fromSeq: 102, toSeq: 104 });
+    await flush();
+    expect(sent()[1]).toEqual({ symbol: 'BTCUSDT', fromSeq: 103 });
     expect(sync.getStats().streams.BTCUSDT.status).toBe('RECOVERING');
   });
 
@@ -152,7 +151,7 @@ describe('StreamSync (Lesson 05)', () => {
     sync.handle(price(500, 'ETHUSDT'));
     sync.handle(price(12, 'BTCUSDT')); // BTC gap
     sync.handle(price(501, 'ETHUSDT')); // ETH unaffected
-    expect(sent).toHaveLength(1);
+    expect(sent()).toHaveLength(1);
     expect(appliedSeqs()).toEqual([10, 500, 501]);
   });
 
@@ -161,7 +160,7 @@ describe('StreamSync (Lesson 05)', () => {
     [101, 102].forEach((s) => sync.handle(price(s)));
     sync.connectionLost();
     sync.handle(price(140)); // first frame on the new socket
-    expect(sent).toEqual([{ type: 'RESYNC', payload: { symbol: 'BTCUSDT', fromSeq: 103 } }]);
+    expect(sent()).toEqual([{ symbol: 'BTCUSDT', fromSeq: 103 }]);
   });
 
   it('connectionLost drops held frames and the request in flight', () => {
@@ -184,17 +183,17 @@ describe('StreamSync (Lesson 05)', () => {
   it('forgets a stream once unsubscribed (no history wanted)', () => {
     const { sync, sent } = setup();
     sync.handle(price(100));
-    sync.handle(control('UNSUBSCRIBED', { requestId: 'r', subscriptions: [] }));
+    sync.subscribed([]);
     sync.handle(price(900));
-    expect(sent).toEqual([]);
+    expect(sent()).toEqual([]);
     expect(sync.getStats().streams.BTCUSDT.lastSeq).toBe(900);
   });
 
   it('passes control frames through untouched', () => {
     const { sync, applied } = setup();
-    const pong = control('PONG', { requestId: 'p' });
-    sync.handle(pong);
-    expect(applied).toEqual([pong]);
+    const time = control('SERVER_TIME', { serverTime: at });
+    sync.handle(time);
+    expect(applied).toEqual([time]);
   });
 });
 
@@ -207,13 +206,13 @@ describe('StreamSync: REST snapshot + WS incremental (Lesson 06)', () => {
   });
 
   const welcome = (epoch = 'e1') => control('WELCOME', { clientId: 'c', serverTime: at, epoch });
-  const subscribed = (...symbols: MarketSymbol[]) =>
-    control('SUBSCRIBED', { requestId: 's', subscriptions: symbols });
+  /** The SocketClient calls this from the SUBSCRIBE ack. */
+  const subscribe = (sync: StreamSync, ...symbols: MarketSymbol[]) => sync.subscribed(symbols);
 
-  it('SUBSCRIBED on an unknown stream: SYNCING, holds frames, fetches the snapshot', () => {
+  it('subscribed to an unknown stream: SYNCING, holds frames, fetches the snapshot', () => {
     const { sync, fetches, appliedSeqs } = setup();
     sync.handle(welcome());
-    sync.handle(subscribed('BTCUSDT'));
+    subscribe(sync, 'BTCUSDT');
     [101, 102, 103].forEach((s) => sync.handle(price(s)));
     expect(fetches.map((f) => f.symbol)).toEqual(['BTCUSDT']);
     expect(appliedSeqs()).toEqual([]); // nothing applied before the snapshot
@@ -227,7 +226,7 @@ describe('StreamSync: REST snapshot + WS incremental (Lesson 06)', () => {
   it('snapshot at 102: drops held 101, 102 (already inside), applies 103, then LIVE', async () => {
     const { sync, fetches, snapshots, notices, appliedSeqs } = setup();
     sync.handle(welcome());
-    sync.handle(subscribed('BTCUSDT'));
+    subscribe(sync, 'BTCUSDT');
     [101, 102, 103].forEach((s) => sync.handle(price(s)));
     fetches[0]!.resolve(snapshotOf('BTCUSDT', 102));
     await flush();
@@ -250,27 +249,21 @@ describe('StreamSync: REST snapshot + WS incremental (Lesson 06)', () => {
   it('a hole between snapshot and held frames is replayed with RESYNC', async () => {
     const { sync, fetches, sent } = setup();
     sync.handle(welcome());
-    sync.handle(subscribed('BTCUSDT'));
+    subscribe(sync, 'BTCUSDT');
     [102, 103].forEach((s) => sync.handle(price(s)));
     fetches[0]!.resolve(snapshotOf('BTCUSDT', 100)); // 101 is nowhere
     await flush();
-    expect(sent).toEqual([{ type: 'RESYNC', payload: { symbol: 'BTCUSDT', fromSeq: 101 } }]);
+    expect(sent()).toEqual([{ symbol: 'BTCUSDT', fromSeq: 101 }]);
     expect(sync.getStats().streams.BTCUSDT.status).toBe('RECOVERING');
   });
 
-  it('REPLAY_UNAVAILABLE → fetches the snapshot, held frames survive the wait', async () => {
-    const { sync, fetches, appliedSeqs } = setup();
+  it("RESYNC answered 'unavailable' → fetches the snapshot, held frames survive the wait", async () => {
+    const { sync, resyncs, fetches, appliedSeqs } = setup();
     sync.handle(welcome());
-    sync.handle(price(101)); // stream known already (no SUBSCRIBED in this test)
-    sync.handle(price(150)); // gap → RESYNC req-1
-    sync.handle(
-      control('REPLAY_UNAVAILABLE', {
-        requestId: 'req-1',
-        symbol: 'BTCUSDT',
-        oldestSeq: 140,
-        lastSeq: 150,
-      }),
-    );
+    sync.handle(price(101)); // stream known already (no subscribe in this test)
+    sync.handle(price(150)); // gap → RESYNC
+    resyncs[0]!.resolve({ status: 'unavailable', symbol: 'BTCUSDT', oldestSeq: 140, lastSeq: 150 });
+    await flush();
     expect(fetches).toHaveLength(1);
     expect(sync.getStats().streams.BTCUSDT.status).toBe('SYNCING');
     sync.handle(price(151));
@@ -281,25 +274,38 @@ describe('StreamSync: REST snapshot + WS incremental (Lesson 06)', () => {
     expect(sync.getStats().streams.BTCUSDT).toEqual({ status: 'LIVE', lastSeq: 152, pending: 0 });
   });
 
-  it('ignores a REPLAY_UNAVAILABLE with a stale requestId', () => {
-    const { sync, fetches } = setup();
-    sync.handle(price(101));
-    sync.handle(
-      control('REPLAY_UNAVAILABLE', {
-        requestId: 'old',
-        symbol: 'BTCUSDT',
-        oldestSeq: 1,
-        lastSeq: 9,
-      }),
-    );
+  it('ignores the answer to a RESYNC sent on a socket that is gone (stale)', async () => {
+    const { sync, resyncs, fetches } = setup();
+    [101, 104].forEach((s) => sync.handle(price(s)));
+    sync.connectionLost();
+    resyncs[0]!.resolve({ status: 'unavailable', symbol: 'BTCUSDT', oldestSeq: 1, lastSeq: 9 });
+    await flush();
+    expect(fetches).toEqual([]);
+  });
+
+  it('RESYNC timeout → no endless RECOVERING: falls back to the REST snapshot', async () => {
+    const { sync, resyncs, fetches, notices } = setup();
+    [101, 104].forEach((s) => sync.handle(price(s)));
+    resyncs[0]!.reject(new CommandError('TIMEOUT', 'RESYNC: no ack within 5000 ms'));
+    await flush();
+    expect(fetches.map((f) => f.symbol)).toEqual(['BTCUSDT']);
+    expect(notices.some((n) => n.kind === 'resync-failed')).toBe(true);
+    expect(sync.getStats().streams.BTCUSDT.status).toBe('SYNCING');
+  });
+
+  it('RESYNC refused because offline → waits for the reconnect, no snapshot', async () => {
+    const { sync, resyncs, fetches } = setup();
+    [101, 104].forEach((s) => sync.handle(price(s)));
+    resyncs[0]!.reject(new CommandError('OFFLINE', 'RESYNC: not connected'));
+    await flush();
     expect(fetches).toEqual([]);
   });
 
   it('never applies a response that arrives after the stream was forgotten', async () => {
     const { sync, fetches, snapshots } = setup();
     sync.handle(welcome());
-    sync.handle(subscribed('BTCUSDT'));
-    sync.handle(control('UNSUBSCRIBED', { requestId: 'u', subscriptions: [] }));
+    subscribe(sync, 'BTCUSDT');
+    sync.subscribed([]);
     expect(fetches[0]!.signal.aborted).toBe(true);
     fetches[0]!.resolve(snapshotOf('BTCUSDT', 500)); // late answer to an old request
     await flush();
@@ -309,7 +315,7 @@ describe('StreamSync: REST snapshot + WS incremental (Lesson 06)', () => {
   it('ignores a snapshot from another server epoch', async () => {
     const { sync, fetches, snapshots, notices } = setup();
     sync.handle(welcome('e1'));
-    sync.handle(subscribed('BTCUSDT'));
+    subscribe(sync, 'BTCUSDT');
     fetches[0]!.resolve(snapshotOf('BTCUSDT', 5, 'e2'));
     await flush();
     expect(snapshots).toEqual([]);
@@ -325,7 +331,7 @@ describe('StreamSync: REST snapshot + WS incremental (Lesson 06)', () => {
     vi.useFakeTimers();
     const { sync, fetches, notices } = setup();
     sync.handle(welcome());
-    sync.handle(subscribed('BTCUSDT'));
+    subscribe(sync, 'BTCUSDT');
     fetches[0]!.reject(new Error('GET failed: 503'));
     await vi.advanceTimersByTimeAsync(0);
     expect(notices).toContainEqual({
@@ -342,7 +348,7 @@ describe('StreamSync: REST snapshot + WS incremental (Lesson 06)', () => {
   it('connectionLost aborts the request in flight', () => {
     const { sync, fetches } = setup();
     sync.handle(welcome());
-    sync.handle(subscribed('BTCUSDT'));
+    subscribe(sync, 'BTCUSDT');
     sync.connectionLost();
     expect(fetches[0]!.signal.aborted).toBe(true);
     expect(sync.getStats().streams.BTCUSDT.status).toBe('LIVE');
@@ -352,7 +358,7 @@ describe('StreamSync: REST snapshot + WS incremental (Lesson 06)', () => {
     const { sync, fetches } = setup();
     sync.handle(price(101)); // known stream
     sync.connectionLost();
-    sync.handle(subscribed('BTCUSDT', 'ETHUSDT'));
+    subscribe(sync, 'BTCUSDT', 'ETHUSDT');
     expect(fetches.map((f) => f.symbol)).toEqual(['ETHUSDT']); // only the unknown one
   });
 });

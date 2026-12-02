@@ -2,6 +2,8 @@ import {
   assertNever,
   isOrderStreamEvent,
   isTransactionStreamEvent,
+  type CommandPayload,
+  type CommandType,
   type MarketRate,
   type PaginationMode,
   type MarketSymbol,
@@ -21,13 +23,6 @@ import { metrics } from '../store/metrics-store';
 import { ordersActions } from '../store/orders-store';
 import { TAPE_LIMIT, tapeActions } from '../store/trade-tape-store';
 import { transactionsActions } from '../store/transactions-store';
-import {
-  ConnectionManager,
-  INITIAL_SNAPSHOT,
-  type CommandInput,
-  type ConnectionManagerOptions,
-  type ConnectionState,
-} from './connection-manager';
 import { describeNotice, describeOrderNotice, describeTransactionNotice } from './describe-notice';
 import { DELAY_FAULT, DROP_FAULT, FaultInjector, NO_FAULTS } from './fault-injector';
 import {
@@ -40,21 +35,23 @@ import {
 import { startFrameCounter } from './fps-meter';
 import { MarketBatcher, type AddResult } from './market-batcher';
 import { OrderSync, type FetchOrdersSnapshot } from './order-sync';
+import {
+  INITIAL_SNAPSHOT,
+  SocketClient,
+  type ConnectionState,
+  type SocketClientOptions,
+} from './socket-client';
 import { StreamSync, type FetchMarketSnapshot } from './stream-sync';
 import { TransactionSync, type FetchTransactionsPage } from './transaction-sync';
-import { WsClient, type WebSocketConstructor } from './ws-client';
-import { wsUrl } from './ws-url';
 
-/** Debug buttons: three ways to break the protocol on purpose. */
-export type BadFrameKind = 'bad-json' | 'unknown-type' | 'bad-payload';
-const BAD_FRAMES: Record<BadFrameKind, string> = {
-  'bad-json': '{ this is not json',
-  'unknown-type': JSON.stringify({ type: 'BUY_EVERYTHING', requestId: 'dbg-1', payload: {} }),
-  'bad-payload': JSON.stringify({
-    type: 'SUBSCRIBE',
-    requestId: 'dbg-2',
-    payload: { symbols: ['DOGEUSDT'] },
-  }),
+/**
+ * Debug buttons: two ways to break the protocol on purpose. ("Invalid JSON" is gone: Socket.IO
+ * encodes JSON itself, so our code cannot send a broken frame any more.)
+ */
+export type BadFrameKind = 'unknown-type' | 'bad-payload';
+const BAD_FRAMES: Record<BadFrameKind, { event: string; payload: unknown }> = {
+  'unknown-type': { event: 'BUY_EVERYTHING', payload: {} },
+  'bad-payload': { event: 'SUBSCRIBE', payload: { symbols: ['DOGEUSDT'] } },
 };
 
 /** Sync/fault counters are copied into the metrics snapshot this often, not once per frame. */
@@ -62,19 +59,19 @@ export const STATS_INTERVAL_MS = 250;
 
 /** Everything a test may replace. The app passes nothing. */
 export interface RealtimeDeps {
+  /** Socket.IO server URL. Undefined = the page's own origin (Vite proxies /ws). */
   url?: string;
-  WebSocketImpl?: WebSocketConstructor;
+  socketOptions?: SocketClientOptions;
   fetchMarketSnapshot?: FetchMarketSnapshot;
   fetchOrdersSnapshot?: FetchOrdersSnapshot;
   fetchTransactionsPage?: FetchTransactionsPage;
-  managerOptions?: ConnectionManagerOptions;
   /** Lesson 09: requestAnimationFrame, replaced by a hand-driven one in tests. */
   frames?: FrameApi;
   flushMode?: FlushMode;
 }
 
 interface Runtime {
-  manager: ConnectionManager;
+  client: SocketClient;
   injector: FaultInjector;
   batcher: MarketBatcher;
   frames: FrameApi;
@@ -90,7 +87,7 @@ const log = connectionActions.appendLog;
 /**
  * Lesson 07: the pipeline lives OUTSIDE React.
  *
- *   WsClient → ConnectionManager → FaultInjector ─┬─ StreamSync (market) ─┐
+ *   SocketClient (Socket.IO) → FaultInjector ─┬─ StreamSync (market) ─┐
  *                                                 └─ OrderSync (orders) ──┤
  *                                                                         ▼
  *                              this file: switch on event.type → store actions
@@ -122,13 +119,10 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
   connectionActions.reset();
   metrics.reset();
 
-  const manager = new ConnectionManager(
-    new WsClient(deps.url ?? wsUrl(), deps.WebSocketImpl),
-    deps.managerOptions,
-  );
-  // Lesson 05 pipeline. StreamSync sends RESYNC through the manager (requestId included).
+  const client = new SocketClient(deps.url, deps.socketOptions);
+  // Lesson 05 pipeline. RESYNC is a command with an ack: the promise resolves with its answer.
   const streamSync = new StreamSync(
-    (command) => manager.send(command),
+    (symbol, fromSeq) => client.request('RESYNC', { symbol, fromSeq }),
     deps.fetchMarketSnapshot ?? fetchMarketSnapshot,
   );
   // Lesson 06: orders = REST snapshot + ORDER_UPDATED events.
@@ -161,18 +155,17 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
     else streamSync.handle(event);
   });
 
-  let previous: ConnectionState = manager.getSnapshot().state;
-  let previousClose = manager.getSnapshot().lastClose;
-  const offState = manager.subscribe((snap) => {
+  let previous: ConnectionState = client.getSnapshot().state;
+  let previousReason = client.getSnapshot().lastDisconnect;
+  const offState = client.subscribe((snap) => {
     connectionActions.patch({ connection: snap });
-    if (snap.lastClose && snap.lastClose !== previousClose) {
-      const c = snap.lastClose;
-      log('system', `socket closed code=${c.code} clean=${c.wasClean} ${c.reason}`);
+    if (snap.lastDisconnect && snap.lastDisconnect !== previousReason) {
+      log('system', `disconnected: ${snap.lastDisconnect}`);
     }
-    previousClose = snap.lastClose;
+    previousReason = snap.lastDisconnect;
     if (snap.state === previous) return;
     previous = snap.state;
-    // Server-side subscriptions die with the socket. RESYNCING asks for them again.
+    // Server-side subscriptions (rooms) die with the session. RESYNCING asks for them again.
     if (snap.state === 'RECONNECTING' || snap.state === 'DISCONNECTED') {
       connectionActions.patch({ subscriptions: [] });
       // Held frames and RESYNC requests died with the socket. lastSeq is kept on purpose.
@@ -182,10 +175,16 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
     }
     log(
       'system',
-      snap.state === 'RECONNECTING' && snap.nextRetryInMs !== null
-        ? `RECONNECTING attempt ${snap.attempt}, retry in ${snap.nextRetryInMs} ms`
-        : snap.state,
+      snap.state === 'RECONNECTING' ? `RECONNECTING attempt ${snap.attempt}` : snap.state,
     );
+  });
+
+  // The server's subscription list, from every SUBSCRIBE/UNSUBSCRIBE ack (synchronously, so
+  // StreamSync knows a new stream before its first frame).
+  const offSubscriptions = client.onSubscriptions((subscriptions) => {
+    connectionActions.patch({ subscriptions });
+    streamSync.subscribed(subscriptions);
+    log('in', `subscriptions [${subscriptions.join(', ')}]`);
   });
 
   // Metrics are counted on every frame but PUBLISHED on a clock (see metrics-store.ts).
@@ -202,7 +201,7 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
   );
 
   // Network side: count every frame the socket delivered, then hand it to the debug faults.
-  const offRaw = manager.onEvent((event: ServerEvent) => {
+  const offRaw = client.onEvent((event: ServerEvent) => {
     metrics.countFrame();
     injector.handle(event);
   });
@@ -254,17 +253,6 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
         // Not logged: 1 frame/s would flood the log.
         connectionActions.patch({ serverTime: event.payload.serverTime });
         break;
-      case 'SUBSCRIBED':
-      case 'UNSUBSCRIBED':
-        connectionActions.patch({ subscriptions: event.payload.subscriptions });
-        log(
-          'in',
-          `#${event.seq} ${event.type} [${event.payload.subscriptions.join(', ')}] (${event.payload.requestId})`,
-        );
-        break;
-      case 'ECHO':
-        log('in', `#${event.seq} ECHO "${event.payload.text}" (${event.payload.requestId})`);
-        break;
       case 'PRICE_UPDATE':
         count(batcher.add({ kind: 'quote', payload: event.payload }));
         break;
@@ -286,13 +274,7 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
         break;
       case 'SIMULATOR_STATUS':
         connectionActions.patch({ rate: event.payload.rate });
-        log(
-          'in',
-          `#${event.seq} SIMULATOR_STATUS rate=${event.payload.rate}${event.payload.requestId ? ` (${event.payload.requestId})` : ''}`,
-        );
-        break;
-      case 'REPLAY_UNAVAILABLE':
-        // Logged by StreamSync's notice; it fetches the REST snapshot itself.
+        log('in', `#${event.seq} SIMULATOR_STATUS rate=${event.payload.rate}`);
         break;
       case 'ORDER_UPDATED':
         // Never reaches this listener: routed to OrderSync before StreamSync.
@@ -300,32 +282,24 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
       case 'TRANSACTION_CREATED':
         // Never reaches this listener: routed to TransactionSync before StreamSync.
         break;
-      case 'REPLAY_COMPLETE':
-        // Logged by StreamSync's notice (it knows whether the reply was current).
-        break;
-      case 'PONG':
-        // Heartbeat: handled by ConnectionManager (RTT). Not logged, every 5 s would flood the log.
-        break;
       case 'ERROR':
-        log(
-          'error',
-          `#${event.seq} ERROR ${event.payload.code}${event.payload.requestId ? ` (${event.payload.requestId})` : ''}: ${event.payload.message}`,
-        );
+        // Only for messages that had no ack to carry the error (see the gateway).
+        log('error', `#${event.seq} ERROR ${event.payload.code}: ${event.payload.message}`);
         break;
       default:
         assertNever(event);
     }
   });
 
-  const offInvalid = manager.onInvalidFrame((error) => {
+  const offInvalid = client.onInvalidFrame((error) => {
     metrics.countInvalid();
     log('error', `rejected server frame: ${error.code}`);
   });
 
-  manager.connect();
+  client.connect();
 
   const runtime: Runtime = {
-    manager,
+    client,
     injector,
     batcher,
     frames,
@@ -338,6 +312,7 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
       stopFrameCounter();
       batcher.dispose();
       offState();
+      offSubscriptions();
       offRaw();
       offNotice();
       offOrderNotice();
@@ -351,7 +326,7 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
       orderSync.dispose();
       transactionSync.dispose();
       injector.dispose();
-      manager.dispose();
+      client.dispose();
       connectionActions.patch({ connection: INITIAL_SNAPSHOT, subscriptions: [] });
       if (current === runtime) current = null;
     },
@@ -360,20 +335,24 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
   return runtime.dispose;
 }
 
-/** Runs a send and logs it; a closed socket throws, and the error goes to the log. */
-function logSend(label: string, run: (manager: ConnectionManager) => string | null): void {
-  if (!current) return;
-  try {
-    const requestId = run(current.manager);
-    log('out', requestId ? `${label} (${requestId})` : `${label} (sent on resync)`);
-  } catch (err) {
-    log('system', err instanceof Error ? err.message : String(err));
-  }
+/** Error text for the log: a CommandError carries the server code or OFFLINE / TIMEOUT. */
+function errorText(err: unknown): string {
+  return err instanceof Error
+    ? `${err.name === 'CommandError' ? (err as { code?: string }).code : err.name}: ${err.message}`
+    : String(err);
 }
 
-/** The manager gives every outgoing command a fresh requestId so its reply can be matched. */
-function send(command: CommandInput): void {
-  logSend(`${command.type} ${JSON.stringify(command.payload)}`, (m) => m.send(command));
+/**
+ * Sends a command and logs both directions. With Socket.IO the answer comes back in the ack,
+ * so "out" and "in" lines pair up without any requestId.
+ */
+function send<T extends CommandType>(type: T, payload: CommandPayload<T>): void {
+  if (!current) return;
+  log('out', `${type} ${JSON.stringify(payload)}`);
+  current.client.request(type, payload).then(
+    (reply) => log('in', `ack ${type} ${JSON.stringify(reply)}`),
+    (err: unknown) => log('error', `${type} failed: ${errorText(err)}`),
+  );
 }
 
 /**
@@ -381,42 +360,54 @@ function send(command: CommandInput): void {
  * onClick directly, no useCallback needed.
  */
 export const realtime = {
-  connect: () => current?.manager.connect(),
-  disconnect: () => current?.manager.disconnect(),
-  reconnect: () => current?.manager.reconnectNow(),
-  simulateNetworkFailure: () => logSend('DEBUG_DROP_CONNECTION', (m) => m.simulateNetworkFailure()),
-  freeze: () => {
+  connect: () => current?.client.connect(),
+  disconnect: () => current?.client.disconnect(),
+  reconnect: () => current?.client.reconnectNow(),
+  simulateNetworkFailure: () => send('DEBUG_DROP_CONNECTION', {}),
+  sendEcho: (text: string) => send('ECHO', { text }),
+  toggleSubscription: (symbol: MarketSymbol, on: boolean) => {
     if (!current) return;
-    current.manager.freeze();
-    log('system', 'socket frozen: incoming frames are dropped (simulated half-open)');
-  },
-  sendEcho: (text: string) => send({ type: 'ECHO', payload: { text } }),
-  toggleSubscription: (symbol: MarketSymbol, on: boolean) =>
-    logSend(`${on ? 'SUBSCRIBE' : 'UNSUBSCRIBE'} ${symbol}`, (m) => m.setSubscription(symbol, on)),
-  setRate: (rate: MarketRate) => send({ type: 'SET_RATE', payload: { rate } }),
-  sendBadFrame: (kind: BadFrameKind) => {
-    try {
-      current?.manager.sendRaw(BAD_FRAMES[kind]);
-      log('out', `raw ${BAD_FRAMES[kind]}`);
-    } catch (err) {
-      log('system', err instanceof Error ? err.message : String(err));
+    const label = `${on ? 'SUBSCRIBE' : 'UNSUBSCRIBE'} ${symbol}`;
+    const pending = current.client.setSubscription(symbol, on);
+    if (!pending) {
+      log('out', `${label} (sent on resync)`);
+      return;
     }
+    log('out', label);
+    // The success case is logged by onSubscriptions (it also updates the store).
+    pending.catch((err: unknown) => log('error', `${label} failed: ${errorText(err)}`));
+  },
+  setRate: (rate: MarketRate) => send('SET_RATE', { rate }),
+  sendBadFrame: (kind: BadFrameKind) => {
+    if (!current) return;
+    const { event, payload } = BAD_FRAMES[kind];
+    log('out', `raw ${event} ${JSON.stringify(payload)}`);
+    current.client.rawRequest(event, payload).then(
+      (ack) => log('error', `ack ${event} ${JSON.stringify(ack)}`),
+      (err: unknown) => log('error', `${event} failed: ${errorText(err)}`),
+    );
   },
   /**
    * Lesson 14 debug: fire `count` ECHO commands in one go, like a buggy or hostile client.
-   * The server's token bucket answers ~40, refuses the rest (one ERROR RATE_LIMITED), and
-   * closes the socket with 1008 after 100 refusals in a row. The manager then reconnects.
+   * The server's token bucket answers ~40, refuses ONE with RATE_LIMITED, ignores the rest
+   * (their acks time out), and disconnects us after 100 refusals in a row. A server-side
+   * disconnect is final for Socket.IO: press Connect to come back.
    */
   spamCommands: (count: number) => {
     if (!current) return;
-    let sent = 0;
-    try {
-      for (; sent < count; sent++)
-        current.manager.send({ type: 'ECHO', payload: { text: `spam ${sent}` } });
-    } catch {
-      // the socket closed under us (the server gave up on us): stop
-    }
-    log('out', `spam: ${sent} ECHO commands sent in one go`);
+    const client = current.client;
+    const outcomes = Array.from({ length: count }, (_, i) =>
+      client.request('ECHO', { text: `spam ${i}` }).then(
+        () => 'ok',
+        (err: unknown) => (err instanceof Error && 'code' in err ? String(err.code) : 'error'),
+      ),
+    );
+    log('out', `spam: ${count} ECHO commands sent in one go`);
+    void Promise.all(outcomes).then((results) => {
+      const tally: Record<string, number> = {};
+      for (const r of results) tally[r] = (tally[r] ?? 0) + 1;
+      log('system', `spam results: ${JSON.stringify(tally)}`);
+    });
   },
   /** Lesson 09: switch flush mode live, to compare store writes and renders per second. */
   setFlushMode: (mode: FlushMode) => {

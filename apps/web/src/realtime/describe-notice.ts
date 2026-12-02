@@ -7,13 +7,15 @@ import type { TransactionNotice } from './transaction-sync';
 export function describeNotice(n: SyncNotice): string {
   switch (n.kind) {
     case 'gap':
-      return `market:${n.symbol} Expected ${n.expected}, Received ${n.received}, GAP DETECTED → RESYNC from ${n.expected}${n.requestId ? ` (${n.requestId})` : ''}`;
+      return `market:${n.symbol} Expected ${n.expected}, Received ${n.received}, GAP DETECTED → RESYNC from ${n.expected}`;
     case 'duplicate':
       return `market:${n.symbol} seq ${n.received} already applied (expected ${n.expected}): duplicate ignored`;
     case 'replayed':
       return `market:${n.symbol} REPLAYED ${n.fromSeq}..${n.toSeq}: stream LIVE again`;
     case 'replay-unavailable':
-      return `market:${n.symbol} REPLAY_UNAVAILABLE (buffer holds ${n.oldestSeq}..${n.lastSeq}) → GET /api/market/snapshot`;
+      return `market:${n.symbol} replay unavailable (buffer holds ${n.oldestSeq}..${n.lastSeq}) → GET /api/market/snapshot`;
+    case 'resync-failed':
+      return `market:${n.symbol} RESYNC failed (${n.error}) → GET /api/market/snapshot`;
     case 'snapshot':
       return `market:${n.symbol} REST snapshot (${n.reason}) at seq ${n.seq}: dropped ${n.dropped} held frames ≤ ${n.seq}, applied ${n.applied} → LIVE`;
     case 'snapshot-failed':

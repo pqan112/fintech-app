@@ -5,11 +5,12 @@ import {
   type MarketSnapshotResponse,
   type MarketStreamEvent,
   type MarketSymbol,
+  type ResyncReply,
   type ServerEvent,
 } from '@fintech/shared';
 import { backoffDelay } from './backoff';
-import type { CommandInput } from './connection-manager';
 import { SequenceTracker } from './sequence-tracker';
+import { CommandError } from './socket-client';
 
 /**
  * Lesson 05: makes each market stream gap-free and duplicate-free before the app sees it.
@@ -21,12 +22,16 @@ import { SequenceTracker } from './sequence-tracker';
  *
  *   while RECOVERING, replayed frames are ordinary frames: in-order ones apply, pending
  *   ones apply as soon as the hole before them is filled.
- *   REPLAY_COMPLETE ─► LIVE (or a new RESYNC if a hole is still there)
+ *   RESYNC ack 'replayed' ─► LIVE (or a new RESYNC if a hole is still there)
+ *
+ * Socket.IO migration: RESYNC is an emitWithAck now. The server sends the replayed frames
+ * first and the ack last, on the same socket, so they are applied before the ack resolves.
  *
  * Lesson 06: the full state comes from REST, the changes from the WebSocket.
  *
- *   SUBSCRIBED (stream unknown) ──┐
- *   REPLAY_UNAVAILABLE ───────────┴─► SYNCING: hold EVERY frame, GET /api/market/snapshot
+ *   subscribed() (stream unknown) ──┐
+ *   RESYNC ack 'unavailable' ───────┤
+ *   RESYNC failed (timeout) ────────┴─► SYNCING: hold EVERY frame, GET /api/market/snapshot
  *                                     snapshot arrives ─► state = snapshot, lastSeq = snapshot.seq
  *                                                     ─► held frames ≤ seq: dropped (already inside)
  *                                                     ─► held frames > seq: applied in order ─► LIVE
@@ -56,19 +61,14 @@ export interface SyncStats {
 }
 
 /** Why a snapshot was fetched. */
-export type SnapshotReason = 'initial' | 'replay-unavailable';
+export type SnapshotReason = 'initial' | 'replay-unavailable' | 'resync-failed';
 
 export type SyncNotice =
-  | {
-      kind: 'gap';
-      symbol: MarketSymbol;
-      expected: number;
-      received: number;
-      requestId: string | null;
-    }
+  | { kind: 'gap'; symbol: MarketSymbol; expected: number; received: number }
   | { kind: 'duplicate'; symbol: MarketSymbol; expected: number; received: number }
   | { kind: 'replayed'; symbol: MarketSymbol; fromSeq: number; toSeq: number }
   | { kind: 'replay-unavailable'; symbol: MarketSymbol; oldestSeq: number; lastSeq: number }
+  | { kind: 'resync-failed'; symbol: MarketSymbol; error: string }
   | {
       kind: 'snapshot';
       symbol: MarketSymbol;
@@ -89,8 +89,11 @@ export const MAX_PENDING = 5000;
 interface StreamState {
   status: StreamStatus;
   pending: Map<number, MarketStreamEvent>;
-  /** requestId of the RESYNC in flight; replies with another id are stale and ignored. */
-  requestId: string | null;
+  /**
+   * The RESYNC in flight (a fresh object per request). A reply is applied only if this is
+   * still the same object: a late answer to an older request is stale and ignored.
+   */
+  resync: object | null;
   /**
    * Lesson 06: the snapshot request in flight. A response is applied only if its controller
    * is still this one: an older, slower response could roll the view back.
@@ -100,7 +103,8 @@ interface StreamState {
   retryTimer: ReturnType<typeof setTimeout> | null;
 }
 
-type Send = (command: CommandInput) => string;
+/** Sends RESYNC and resolves with the server's answer (SocketClient.request in the app). */
+export type Resync = (symbol: MarketSymbol, fromSeq: number) => Promise<ResyncReply>;
 export type FetchMarketSnapshot = (
   symbol: MarketSymbol,
   signal: AbortSignal,
@@ -126,7 +130,7 @@ export class StreamSync {
   private readonly retryDelay: (attempt: number) => number;
 
   constructor(
-    private readonly send: Send,
+    private readonly sendResync: Resync,
     private readonly fetchSnapshot: FetchMarketSnapshot,
     options: StreamSyncOptions = {},
   ) {
@@ -166,43 +170,30 @@ export class StreamSync {
         }
         this.epoch = event.payload.epoch;
         break;
-      case 'SUBSCRIBED':
-      case 'UNSUBSCRIBED':
-        // Not subscribed any more = we do not want its history. Next time starts fresh.
-        for (const symbol of SYMBOLS) {
-          if (!event.payload.subscriptions.includes(symbol)) this.forget(symbol);
-        }
-        // Lesson 06: a stream we know nothing about starts from a REST snapshot.
-        // A stream with a lastSeq (we were here before the reconnect) does not: its first
-        // frame reveals the hole and RESYNC replays it, which is much cheaper.
-        for (const symbol of event.payload.subscriptions) {
-          const state = this.stateOf(symbol);
-          if (this.tracker.lastSeq(marketStream(symbol)) === undefined && state.status === 'LIVE') {
-            this.startSnapshot(symbol, 'initial');
-          }
-        }
-        break;
-      case 'REPLAY_COMPLETE': {
-        const state = this.stateOf(event.payload.symbol);
-        if (state.requestId !== event.payload.requestId) break; // stale reply
-        this.counters.replays += 1;
-        this.notify({ kind: 'replayed', ...pick(event.payload) });
-        this.finishRecovery(event.payload.symbol);
-        break;
-      }
-      case 'REPLAY_UNAVAILABLE': {
-        const { symbol, requestId, oldestSeq, lastSeq } = event.payload;
-        const state = this.stateOf(symbol);
-        if (state.requestId !== requestId) break; // stale reply
-        state.requestId = null;
-        this.notify({ kind: 'replay-unavailable', symbol, oldestSeq, lastSeq });
-        this.startSnapshot(symbol, 'replay-unavailable');
-        break;
-      }
       default:
         break;
     }
     this.emit(event);
+  }
+
+  /**
+   * The server's subscription list changed (SUBSCRIBE/UNSUBSCRIBE ack, or the re-subscribe
+   * after a reconnect). Called before any frame of a newly joined room is handled.
+   */
+  subscribed(subscriptions: readonly MarketSymbol[]): void {
+    // Not subscribed any more = we do not want its history. Next time starts fresh.
+    for (const symbol of SYMBOLS) {
+      if (!subscriptions.includes(symbol)) this.forget(symbol);
+    }
+    // Lesson 06: a stream we know nothing about starts from a REST snapshot.
+    // A stream with a lastSeq (we were here before the reconnect) does not: its first
+    // frame reveals the hole and RESYNC replays it, which is much cheaper.
+    for (const symbol of subscriptions) {
+      const state = this.stateOf(symbol);
+      if (this.tracker.lastSeq(marketStream(symbol)) === undefined && state.status === 'LIVE') {
+        this.startSnapshot(symbol, 'initial');
+      }
+    }
   }
 
   /**
@@ -215,7 +206,7 @@ export class StreamSync {
       state.fetchAttempt = 0;
       state.status = 'LIVE';
       state.pending.clear();
-      state.requestId = null;
+      state.resync = null; // a reply still on its way is stale now
     }
   }
 
@@ -267,14 +258,13 @@ export class StreamSync {
         this.hold(symbol, event);
         if (state.status === 'LIVE') {
           this.counters.gaps += 1;
-          const requestId = this.requestResync(symbol, verdict.expected);
           this.notify({
             kind: 'gap',
             symbol,
             expected: verdict.expected,
             received: verdict.received,
-            requestId,
           });
+          this.requestResync(symbol, verdict.expected);
         }
         return;
     }
@@ -304,7 +294,7 @@ export class StreamSync {
   private finishRecovery(symbol: MarketSymbol): void {
     const state = this.stateOf(symbol);
     this.drainPending(symbol);
-    state.requestId = null;
+    state.resync = null;
     if (state.pending.size === 0) {
       state.status = 'LIVE';
       return;
@@ -313,20 +303,44 @@ export class StreamSync {
     this.counters.gaps += 1;
     const expected = (this.tracker.lastSeq(marketStream(symbol)) ?? 0) + 1;
     const received = Math.min(...state.pending.keys());
-    const requestId = this.requestResync(symbol, expected);
-    this.notify({ kind: 'gap', symbol, expected, received, requestId });
+    this.notify({ kind: 'gap', symbol, expected, received });
+    this.requestResync(symbol, expected);
   }
 
-  private requestResync(symbol: MarketSymbol, fromSeq: number): string | null {
+  private requestResync(symbol: MarketSymbol, fromSeq: number): void {
     const state = this.stateOf(symbol);
     state.status = 'RECOVERING';
-    try {
-      state.requestId = this.send({ type: 'RESYNC', payload: { symbol, fromSeq } });
-    } catch {
-      // Socket not open: connectionLost() follows and the next socket detects the gap again.
-      state.requestId = null;
-    }
-    return state.requestId;
+    const token = {};
+    state.resync = token;
+    const isCurrent = () => this.stateOf(symbol).resync === token;
+    this.sendResync(symbol, fromSeq).then(
+      (reply) => {
+        if (!isCurrent()) return; // stale: a newer RESYNC, connectionLost() or forget() won
+        if (reply.status === 'replayed') {
+          this.counters.replays += 1;
+          this.notify({
+            kind: 'replayed',
+            symbol,
+            fromSeq: reply.fromSeq,
+            toSeq: reply.toSeq,
+          });
+          this.finishRecovery(symbol);
+          return;
+        }
+        state.resync = null;
+        this.notify({ kind: 'replay-unavailable', ...reply });
+        this.startSnapshot(symbol, 'replay-unavailable');
+      },
+      (err: unknown) => {
+        if (!isCurrent()) return;
+        state.resync = null;
+        // Offline: connectionLost() follows and the next socket detects the gap again.
+        if (err instanceof CommandError && err.code === 'OFFLINE') return;
+        // Timeout or error: do not wait forever in RECOVERING. The snapshot always works.
+        this.notify({ kind: 'resync-failed', symbol, error: String(err) });
+        this.startSnapshot(symbol, 'resync-failed');
+      },
+    );
   }
 
   // ------------------------------------------------------------ Lesson 06: REST snapshot
@@ -426,7 +440,7 @@ function newState(): StreamState {
   return {
     status: 'LIVE',
     pending: new Map(),
-    requestId: null,
+    resync: null,
     fetch: null,
     fetchAttempt: 0,
     retryTimer: null,
@@ -439,8 +453,4 @@ function cancelFetch(state: StreamState): void {
   // fetchAttempt is NOT reset here: a retry cancels the old timer, the backoff must keep growing.
   if (state.retryTimer !== null) clearTimeout(state.retryTimer);
   state.retryTimer = null;
-}
-
-function pick(p: { symbol: MarketSymbol; fromSeq: number; toSeq: number }) {
-  return { symbol: p.symbol, fromSeq: p.fromSeq, toSeq: p.toSeq };
 }

@@ -9,7 +9,7 @@ External store (Zustand / custom useSyncExternalStore store)
    ↑ batched / coalesced updates
 Event processing (seq tracking, gap detection, coalescing)
    ↑ parsed + validated messages
-WebSocket client (transport only)
+Socket.IO client (transport + acks; SocketClient)
 ```
 
 Then the store feeds Price UI, Order Book, Trades and other views.
