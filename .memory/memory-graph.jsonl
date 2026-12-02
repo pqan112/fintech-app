@@ -37,6 +37,12 @@
 {"type":"entity","name":"Pitfall-BigSerial-Holes","entityType":"Pitfall","observations":["Postgres sequences burn numbers on rollback, so orders seq can have holes. Client treats it as a gap and refetches the snapshot: correct, costs one request"]}
 {"type":"entity","name":"Pitfall-Backoff-Reset-On-Retry","entityType":"Pitfall","observations":["Resetting fetchAttempt inside cancelFetch made snapshot retry backoff never grow (each retry calls cancelFetch). Reset only on success / connection lost"]}
 {"type":"entity","name":"Pitfall-Port-5432-Taken","entityType":"Pitfall","observations":["Host port 5432 is used by another project container (postgres_server) on this machine; fintech Postgres uses 5433"]}
+{"type":"entity","name":"Lesson-07","entityType":"Lesson","observations":["Zustand 5.1 stores (market, orders, connection) + hand-written external store (metrics) via useSyncExternalStore","realtime/runtime.ts: pipeline outside React, startRealtime() returns dispose; useConnection.ts (17 useState) deleted","UI split into small components, one selector each; MarketRow per symbol; Renders table via useRenderCount","Tests: shared 25, api 69, web 82","No batching yet: one store write per frame (Lesson 09)"]}
+{"type":"entity","name":"Decision-Zustand-Domain-Custom-Metrics","entityType":"Decision","observations":["Zustand for domain state; hand-written uSES store for debug metrics (user agreed). Why: metrics teaches immutable snapshot + publish on a clock (250 ms)"]}
+{"type":"entity","name":"Decision-Realtime-Runtime-Outside-React","entityType":"Decision","observations":["Socket pipeline is module state in runtime.ts; React only starts/stops it. Why: transport must not depend on component lifecycle; second start disposes the first (StrictMode)"]}
+{"type":"entity","name":"Decision-Row-Level-Immutable-Update","entityType":"Decision","observations":["patchRow keeps other rows by reference. Why: Object.is selectors skip untouched rows = selective subscription"]}
+{"type":"entity","name":"Decision-Render-Count-At-Commit","entityType":"Decision","observations":["useRenderCount counts in useEffect (commit) and never notifies. Why: render-body counting double-counts in StrictMode; notifying would loop"]}
+{"type":"entity","name":"Pitfall-Selector-New-Object","entityType":"Pitfall","observations":["Selector returning a new object/array makes useSyncExternalStore loop (\"getSnapshot should be cached\"). Return primitives or existing references, or useShallow"]}
 {"type":"relation","from":"Lesson-02","to":"Lesson-01","relationType":"builds on"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Zod-Validation","relationType":"implements"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Own-Protocol-Dispatch","relationType":"implements"}
@@ -77,3 +83,9 @@
 {"type":"relation","from":"Lesson-06","to":"Pitfall-BigSerial-Holes","relationType":"handles"}
 {"type":"relation","from":"Lesson-06","to":"Pitfall-Backoff-Reset-On-Retry","relationType":"handles"}
 {"type":"relation","from":"Lesson-06","to":"Pitfall-Port-5432-Taken","relationType":"handles"}
+{"type":"relation","from":"Lesson-07","to":"Lesson-06","relationType":"builds on"}
+{"type":"relation","from":"Lesson-07","to":"Decision-Zustand-Domain-Custom-Metrics","relationType":"implements"}
+{"type":"relation","from":"Lesson-07","to":"Decision-Realtime-Runtime-Outside-React","relationType":"implements"}
+{"type":"relation","from":"Lesson-07","to":"Decision-Row-Level-Immutable-Update","relationType":"implements"}
+{"type":"relation","from":"Lesson-07","to":"Decision-Render-Count-At-Commit","relationType":"implements"}
+{"type":"relation","from":"Lesson-07","to":"Pitfall-Selector-New-Object","relationType":"handles"}

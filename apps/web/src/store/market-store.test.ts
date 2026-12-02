@@ -1,0 +1,73 @@
+import type { MarketSymbol, PriceUpdate } from '@fintech/shared';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { marketActions, useMarketStore } from './market-store';
+
+const quote = (symbol: MarketSymbol, price: string): PriceUpdate => ({
+  symbol,
+  price,
+  bid: price,
+  ask: price,
+});
+
+describe('market store (Lesson 07)', () => {
+  beforeEach(() => marketActions.reset());
+
+  it('a BTC tick keeps the ETH row reference: ETH components do not re-render', () => {
+    marketActions.applyPrice(quote('BTCUSDT', '90000.00'));
+    marketActions.applyPrice(quote('ETHUSDT', '3000.00'));
+    const eth = useMarketStore.getState().rows.ETHUSDT;
+    const btc = useMarketStore.getState().rows.BTCUSDT;
+
+    marketActions.applyPrice(quote('BTCUSDT', '90001.00'));
+
+    const rows = useMarketStore.getState().rows;
+    expect(rows.ETHUSDT).toBe(eth); // same reference → Object.is says "unchanged"
+    expect(rows.BTCUSDT).not.toBe(btc);
+    expect(rows.BTCUSDT?.quote?.price).toBe('90001.00');
+  });
+
+  it('a selector only "fires" when its slice changes', () => {
+    const select = (s: ReturnType<typeof useMarketStore.getState>) => s.rows.ETHUSDT?.quote;
+    const listener = vi.fn();
+    // Same check Zustand's hook does: run the selector, compare with Object.is.
+    let last = select(useMarketStore.getState());
+    const off = useMarketStore.subscribe((s) => {
+      const next = select(s);
+      if (!Object.is(next, last)) listener(next);
+      last = next;
+    });
+    marketActions.applyPrice(quote('BTCUSDT', '1.00'));
+    marketActions.applyPrice(quote('BTCUSDT', '2.00'));
+    expect(listener).not.toHaveBeenCalled();
+    marketActions.applyPrice(quote('ETHUSDT', '3.00'));
+    expect(listener).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  it('price, trade and book live side by side in one row', () => {
+    marketActions.applyPrice(quote('BTCUSDT', '1.00'));
+    marketActions.applyTrade({
+      tradeId: 't1',
+      symbol: 'BTCUSDT',
+      price: '1.00',
+      quantity: '0.5',
+      side: 'BUY',
+    });
+    const row = useMarketStore.getState().rows.BTCUSDT;
+    expect(row?.quote?.price).toBe('1.00');
+    expect(row?.lastTrade?.tradeId).toBe('t1');
+  });
+
+  it('applySnapshot replaces quote/book it carries, keeps what it does not (null)', () => {
+    marketActions.applyPrice(quote('BTCUSDT', '1.00'));
+    marketActions.applySnapshot({
+      epoch: 'e1',
+      symbol: 'BTCUSDT',
+      seq: 10,
+      quote: quote('BTCUSDT', '10.00'),
+      book: null,
+    });
+    expect(useMarketStore.getState().rows.BTCUSDT?.quote?.price).toBe('10.00');
+    expect(useMarketStore.getState().rows.BTCUSDT?.book).toBeUndefined();
+  });
+});

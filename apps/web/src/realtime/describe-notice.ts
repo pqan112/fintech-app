@@ -1,0 +1,44 @@
+import { assertNever } from '@fintech/shared';
+import type { OrderNotice } from './order-sync';
+import type { SyncNotice } from './stream-sync';
+
+/** Debug-log text for recovery notices (moved out of useConnection in Lesson 07). */
+export function describeNotice(n: SyncNotice): string {
+  switch (n.kind) {
+    case 'gap':
+      return `market:${n.symbol} Expected ${n.expected}, Received ${n.received}, GAP DETECTED → RESYNC from ${n.expected}${n.requestId ? ` (${n.requestId})` : ''}`;
+    case 'duplicate':
+      return `market:${n.symbol} seq ${n.received} already applied (expected ${n.expected}): duplicate ignored`;
+    case 'replayed':
+      return `market:${n.symbol} REPLAYED ${n.fromSeq}..${n.toSeq}: stream LIVE again`;
+    case 'replay-unavailable':
+      return `market:${n.symbol} REPLAY_UNAVAILABLE (buffer holds ${n.oldestSeq}..${n.lastSeq}) → GET /api/market/snapshot`;
+    case 'snapshot':
+      return `market:${n.symbol} REST snapshot (${n.reason}) at seq ${n.seq}: dropped ${n.dropped} held frames ≤ ${n.seq}, applied ${n.applied} → LIVE`;
+    case 'snapshot-failed':
+      return `market:${n.symbol} snapshot request failed (${n.error}), retry in ${n.retryInMs} ms`;
+    case 'snapshot-ignored':
+      return `market:${n.symbol} snapshot from another server epoch ignored`;
+    case 'epoch-changed':
+      return 'server epoch changed (restart): every stream seq reset';
+    case 'pending-overflow':
+      return `market:${n.symbol} too many held frames, dropped them (recovery continues)`;
+    default:
+      return assertNever(n);
+  }
+}
+
+export function describeOrderNotice(n: OrderNotice): string {
+  switch (n.kind) {
+    case 'snapshot':
+      return `orders REST snapshot at seq ${n.seq} (${n.orders} orders): dropped ${n.dropped} buffered events ≤ ${n.seq}, applied ${n.applied} → LIVE`;
+    case 'gap':
+      return `orders Expected ${n.expected}, Received ${n.received}, GAP DETECTED → new REST snapshot`;
+    case 'duplicate':
+      return `orders seq ${n.seq} already applied: duplicate ignored`;
+    case 'snapshot-failed':
+      return `orders snapshot request failed (${n.error}), retry in ${n.retryInMs} ms`;
+    default:
+      return assertNever(n);
+  }
+}

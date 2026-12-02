@@ -1,0 +1,331 @@
+import {
+  assertNever,
+  isOrderStreamEvent,
+  type MarketRate,
+  type MarketSymbol,
+  type ServerEvent,
+} from '@fintech/shared';
+import { fetchMarketSnapshot } from '../api/market';
+import { fetchOrdersSnapshot } from '../api/orders';
+import {
+  connectionActions,
+  useConnectionStore,
+  type FaultToggles,
+} from '../store/connection-store';
+import { marketActions } from '../store/market-store';
+import { metrics } from '../store/metrics-store';
+import { ordersActions } from '../store/orders-store';
+import {
+  ConnectionManager,
+  INITIAL_SNAPSHOT,
+  type CommandInput,
+  type ConnectionManagerOptions,
+  type ConnectionState,
+} from './connection-manager';
+import { describeNotice, describeOrderNotice } from './describe-notice';
+import { DELAY_FAULT, DROP_FAULT, FaultInjector, NO_FAULTS } from './fault-injector';
+import { OrderSync, type FetchOrdersSnapshot } from './order-sync';
+import { StreamSync, type FetchMarketSnapshot } from './stream-sync';
+import { WsClient, type WebSocketConstructor } from './ws-client';
+import { wsUrl } from './ws-url';
+
+/** Debug buttons: three ways to break the protocol on purpose. */
+export type BadFrameKind = 'bad-json' | 'unknown-type' | 'bad-payload';
+const BAD_FRAMES: Record<BadFrameKind, string> = {
+  'bad-json': '{ this is not json',
+  'unknown-type': JSON.stringify({ type: 'BUY_EVERYTHING', requestId: 'dbg-1', payload: {} }),
+  'bad-payload': JSON.stringify({
+    type: 'SUBSCRIBE',
+    requestId: 'dbg-2',
+    payload: { symbols: ['DOGEUSDT'] },
+  }),
+};
+
+/** Sync/fault counters are copied into the metrics snapshot this often, not once per frame. */
+export const STATS_INTERVAL_MS = 250;
+
+/** Everything a test may replace. The app passes nothing. */
+export interface RealtimeDeps {
+  url?: string;
+  WebSocketImpl?: WebSocketConstructor;
+  fetchMarketSnapshot?: FetchMarketSnapshot;
+  fetchOrdersSnapshot?: FetchOrdersSnapshot;
+  managerOptions?: ConnectionManagerOptions;
+}
+
+interface Runtime {
+  manager: ConnectionManager;
+  injector: FaultInjector;
+  dispose: () => void;
+}
+
+/** The one running pipeline. Module state, not React state: React never owns the socket. */
+let current: Runtime | null = null;
+
+const log = connectionActions.appendLog;
+
+/**
+ * Lesson 07: the pipeline lives OUTSIDE React.
+ *
+ *   WsClient → ConnectionManager → FaultInjector ─┬─ StreamSync (market) ─┐
+ *                                                 └─ OrderSync (orders) ──┤
+ *                                                                         ▼
+ *                              this file: switch on event.type → store actions
+ *                                                                         ▼
+ *        marketStore · ordersStore · connectionStore (Zustand) · metrics (hand-written)
+ *                                                                         ▼
+ *                         components, each subscribed to its own slice (selector)
+ *
+ * Before (Lessons 01-06) the hook useConnection did all this inside useEffect and kept the
+ * results in 17 useState calls: every PRICE_UPDATE re-rendered the whole panel.
+ * Now a frame only writes a store. Only components whose selected slice changed re-render.
+ *
+ * NOT done yet, on purpose: each frame is still one store write. At 1000 msg/s a price row
+ * can re-render up to 1000 times per second. Lesson 09 (batching / coalescing) fixes how
+ * OFTEN; this lesson fixes WHO.
+ *
+ * Returns dispose(). App calls it from useEffect, so StrictMode's dev double-mount runs
+ * start → dispose → start, and dispose must leave no socket or timer behind.
+ */
+export function startRealtime(deps: RealtimeDeps = {}): () => void {
+  current?.dispose();
+  marketActions.reset();
+  ordersActions.reset();
+  connectionActions.reset();
+  metrics.reset();
+
+  const manager = new ConnectionManager(
+    new WsClient(deps.url ?? wsUrl(), deps.WebSocketImpl),
+    deps.managerOptions,
+  );
+  // Lesson 05 pipeline. StreamSync sends RESYNC through the manager (requestId included).
+  const streamSync = new StreamSync(
+    (command) => manager.send(command),
+    deps.fetchMarketSnapshot ?? fetchMarketSnapshot,
+  );
+  // Lesson 06: orders = REST snapshot + ORDER_UPDATED events.
+  const orderSync = new OrderSync(deps.fetchOrdersSnapshot ?? fetchOrdersSnapshot);
+  const injector = new FaultInjector((event) => {
+    if (isOrderStreamEvent(event)) orderSync.handle(event);
+    else streamSync.handle(event);
+  });
+
+  let previous: ConnectionState = manager.getSnapshot().state;
+  let previousClose = manager.getSnapshot().lastClose;
+  const offState = manager.subscribe((snap) => {
+    connectionActions.patch({ connection: snap });
+    if (snap.lastClose && snap.lastClose !== previousClose) {
+      const c = snap.lastClose;
+      log('system', `socket closed code=${c.code} clean=${c.wasClean} ${c.reason}`);
+    }
+    previousClose = snap.lastClose;
+    if (snap.state === previous) return;
+    previous = snap.state;
+    // Server-side subscriptions die with the socket. RESYNCING asks for them again.
+    if (snap.state === 'RECONNECTING' || snap.state === 'DISCONNECTED') {
+      connectionActions.patch({ subscriptions: [] });
+      // Held frames and RESYNC requests died with the socket. lastSeq is kept on purpose.
+      streamSync.connectionLost();
+      orderSync.connectionLost();
+    }
+    log(
+      'system',
+      snap.state === 'RECONNECTING' && snap.nextRetryInMs !== null
+        ? `RECONNECTING attempt ${snap.attempt}, retry in ${snap.nextRetryInMs} ms`
+        : snap.state,
+    );
+  });
+
+  // Metrics are counted on every frame but PUBLISHED on a clock (see metrics-store.ts).
+  const secondTimer = setInterval(() => metrics.rollSecond(), 1000);
+  const statsTimer = setInterval(
+    () =>
+      metrics.publish({
+        sync: streamSync.getStats(),
+        orders: orderSync.getStats(),
+        faults: injector.getStats(),
+      }),
+    STATS_INTERVAL_MS,
+  );
+
+  // Network side: count every frame the socket delivered, then hand it to the debug faults.
+  const offRaw = manager.onEvent((event: ServerEvent) => {
+    metrics.countFrame();
+    injector.handle(event);
+  });
+
+  const offNotice = streamSync.onNotice((notice) =>
+    log(
+      notice.kind === 'duplicate' || notice.kind === 'snapshot' ? 'system' : 'error',
+      describeNotice(notice),
+    ),
+  );
+  const offOrderNotice = orderSync.onNotice((notice) =>
+    log(
+      notice.kind === 'duplicate' || notice.kind === 'snapshot' ? 'system' : 'error',
+      describeOrderNotice(notice),
+    ),
+  );
+  const offOrders = orderSync.onChange(ordersActions.setOrders);
+  const offSnapshot = streamSync.onSnapshot(marketActions.applySnapshot);
+
+  // App side: only frames StreamSync let through (in order, no duplicates).
+  const offEvent = streamSync.onEvent((event: ServerEvent) => {
+    if (event.stream === 'control') connectionActions.patch({ lastControlSeq: event.seq });
+    // Exhaustive switch: no casts, the payload type follows from event.type.
+    switch (event.type) {
+      case 'WELCOME':
+        connectionActions.patch({ clientId: event.payload.clientId });
+        // Lesson 06: the orders stream flows from now on, so a snapshot fetched now
+        // cannot miss a change: anything after it arrives as ORDER_UPDATED.
+        orderSync.start();
+        log('in', `#${event.seq} WELCOME ${event.payload.clientId}`);
+        break;
+      case 'SERVER_TIME':
+        // Not logged: 1 frame/s would flood the log.
+        connectionActions.patch({ serverTime: event.payload.serverTime });
+        break;
+      case 'SUBSCRIBED':
+      case 'UNSUBSCRIBED':
+        connectionActions.patch({ subscriptions: event.payload.subscriptions });
+        log(
+          'in',
+          `#${event.seq} ${event.type} [${event.payload.subscriptions.join(', ')}] (${event.payload.requestId})`,
+        );
+        break;
+      case 'ECHO':
+        log('in', `#${event.seq} ECHO "${event.payload.text}" (${event.payload.requestId})`);
+        break;
+      case 'PRICE_UPDATE':
+        marketActions.applyPrice(event.payload);
+        break;
+      case 'TRADE_CREATED':
+        marketActions.applyTrade(event.payload);
+        break;
+      case 'ORDER_BOOK_UPDATE':
+        marketActions.applyBook(event.payload);
+        break;
+      case 'SIMULATOR_STATUS':
+        connectionActions.patch({ rate: event.payload.rate });
+        log(
+          'in',
+          `#${event.seq} SIMULATOR_STATUS rate=${event.payload.rate}${event.payload.requestId ? ` (${event.payload.requestId})` : ''}`,
+        );
+        break;
+      case 'REPLAY_UNAVAILABLE':
+        // Logged by StreamSync's notice; it fetches the REST snapshot itself.
+        break;
+      case 'ORDER_UPDATED':
+        // Never reaches this listener: routed to OrderSync before StreamSync.
+        break;
+      case 'REPLAY_COMPLETE':
+        // Logged by StreamSync's notice (it knows whether the reply was current).
+        break;
+      case 'PONG':
+        // Heartbeat: handled by ConnectionManager (RTT). Not logged, every 5 s would flood the log.
+        break;
+      case 'ERROR':
+        log(
+          'error',
+          `#${event.seq} ERROR ${event.payload.code}${event.payload.requestId ? ` (${event.payload.requestId})` : ''}: ${event.payload.message}`,
+        );
+        break;
+      default:
+        assertNever(event);
+    }
+  });
+
+  const offInvalid = manager.onInvalidFrame((error) => {
+    metrics.countInvalid();
+    log('error', `rejected server frame: ${error.code}`);
+  });
+
+  manager.connect();
+
+  const runtime: Runtime = {
+    manager,
+    injector,
+    // dispose() clears the retry/heartbeat timers too: a timer left behind would reconnect
+    // a socket for a page that no longer shows it.
+    dispose: () => {
+      clearInterval(secondTimer);
+      clearInterval(statsTimer);
+      offState();
+      offRaw();
+      offNotice();
+      offOrderNotice();
+      offOrders();
+      offSnapshot();
+      offEvent();
+      offInvalid();
+      streamSync.dispose();
+      orderSync.dispose();
+      injector.dispose();
+      manager.dispose();
+      connectionActions.patch({ connection: INITIAL_SNAPSHOT, subscriptions: [] });
+      if (current === runtime) current = null;
+    },
+  };
+  current = runtime;
+  return runtime.dispose;
+}
+
+/** Runs a send and logs it; a closed socket throws, and the error goes to the log. */
+function logSend(label: string, run: (manager: ConnectionManager) => string | null): void {
+  if (!current) return;
+  try {
+    const requestId = run(current.manager);
+    log('out', requestId ? `${label} (${requestId})` : `${label} (sent on resync)`);
+  } catch (err) {
+    log('system', err instanceof Error ? err.message : String(err));
+  }
+}
+
+/** The manager gives every outgoing command a fresh requestId so its reply can be matched. */
+function send(command: CommandInput): void {
+  logSend(`${command.type} ${JSON.stringify(command.payload)}`, (m) => m.send(command));
+}
+
+/**
+ * Commands for the UI. Plain functions with a stable identity: components can pass them to
+ * onClick directly, no useCallback needed.
+ */
+export const realtime = {
+  connect: () => current?.manager.connect(),
+  disconnect: () => current?.manager.disconnect(),
+  reconnect: () => current?.manager.reconnectNow(),
+  simulateNetworkFailure: () => logSend('DEBUG_DROP_CONNECTION', (m) => m.simulateNetworkFailure()),
+  freeze: () => {
+    if (!current) return;
+    current.manager.freeze();
+    log('system', 'socket frozen: incoming frames are dropped (simulated half-open)');
+  },
+  sendEcho: (text: string) => send({ type: 'ECHO', payload: { text } }),
+  toggleSubscription: (symbol: MarketSymbol, on: boolean) =>
+    logSend(`${on ? 'SUBSCRIBE' : 'UNSUBSCRIBE'} ${symbol}`, (m) => m.setSubscription(symbol, on)),
+  setRate: (rate: MarketRate) => send({ type: 'SET_RATE', payload: { rate } }),
+  sendBadFrame: (kind: BadFrameKind) => {
+    try {
+      current?.manager.sendRaw(BAD_FRAMES[kind]);
+      log('out', `raw ${BAD_FRAMES[kind]}`);
+    } catch (err) {
+      log('system', err instanceof Error ? err.message : String(err));
+    }
+  },
+  toggleFault: (kind: keyof FaultToggles) => {
+    if (!current) return;
+    const injector = current.injector;
+    const on =
+      kind === 'drop'
+        ? injector.getSettings().dropRate === 0
+        : injector.getSettings().delayRate === 0;
+    if (kind === 'drop') injector.configure(on ? DROP_FAULT : { dropRate: NO_FAULTS.dropRate });
+    else
+      injector.configure(
+        on ? DELAY_FAULT : { delayRate: NO_FAULTS.delayRate, delayMaxMs: NO_FAULTS.delayMaxMs },
+      );
+    const faults = useConnectionStore.getState().faults;
+    connectionActions.patch({ faults: { ...faults, [kind]: on } });
+    log('system', `${kind === 'drop' ? 'Drop' : 'Delay'} Messages ${on ? 'ON' : 'OFF'}`);
+  },
+};

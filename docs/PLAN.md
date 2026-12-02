@@ -5,8 +5,8 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Trạng thái hiện tại
 
-- **Lesson đang làm:** — (06 xong, chờ commit)
-- **Lesson tiếp theo:** 07 — Zustand + external store + useSyncExternalStore
+- **Lesson đang làm:** — (07 xong, chờ commit)
+- **Lesson tiếp theo:** 08 — Server-driven UI
 - **Chạy app:** `pnpm db:up` (Postgres ở cổng **5433**) → `pnpm dev` → web http://localhost:5173, api http://localhost:4000/api, ws ws://localhost:4000/ws
 
 ## Roadmap
@@ -19,8 +19,8 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 | 03  | Mock market-data engine + live price                           | ✅ done              | [L03](lessons/lesson-03-mock-market-engine.md) · [07](fintech/07-websocket-performance.md), [02](fintech/02-message-protocol.md) | `59d0a11` |
 | 04  | Connection lifecycle + reconnect + backoff + jitter            | ✅ done              | [L04](lessons/lesson-04-reconnect.md) · [03](fintech/03-reconnection.md)                                                         | `0e2392d` |
 | 05  | Sequence numbers + gap detection + replay                      | ✅ done              | [L05](lessons/lesson-05-sequence-replay.md) · [04](fintech/04-sequence-and-replay.md)                                            | `e3abd55` |
-| 06  | REST snapshot + WS incremental (Postgres + Prisma)             | ✅ done (chờ commit) | [L06](lessons/lesson-06-rest-snapshot.md) · [05](fintech/05-rest-websocket-sync.md)                                              |           |
-| 07  | Zustand + external store + useSyncExternalStore                | ⬜ todo              | 08-react-external-store                                                                                                          |           |
+| 06  | REST snapshot + WS incremental (Postgres + Prisma)             | ✅ done              | [L06](lessons/lesson-06-rest-snapshot.md) · [05](fintech/05-rest-websocket-sync.md)                                              | `ff1168e` |
+| 07  | Zustand + external store + useSyncExternalStore                | ✅ done (chờ commit) | [L07](lessons/lesson-07-external-store.md) · [08](fintech/08-react-external-store.md)                                            |           |
 | 08  | Server-driven UI                                               | ⬜ todo              | 06-dynamic-ui                                                                                                                    |           |
 | 09  | High-frequency: batching/coalescing/throttling                 | ⬜ todo              | 07-websocket-performance                                                                                                         |           |
 | 10  | Rendering perf + selective subscriptions + virtualization      | ⬜ todo              | 08-react-external-store                                                                                                          |           |
@@ -30,6 +30,34 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 | 14  | Production considerations + final review                       | ⬜ todo              | 11-production-considerations                                                                                                     |           |
 
 ## Nhật ký
+
+### 2026-12-02 — Lesson 07
+
+**Đã làm**
+
+- Thêm `zustand` 5.1. Store Zustand: `market-store`, `orders-store`, `connection-store` (actions là hàm thường, selector hooks).
+- Store tự viết `external-store.ts` + `useExternalStore` (uSES). `metrics-store`: đếm bằng biến thường, publish snapshot mỗi 250 ms, `useRenderCount`.
+- `realtime/runtime.ts`: pipeline ngoài React (`startRealtime` / `dispose`, object `realtime`). Xoá `useConnection.ts` (17 `useState`).
+- UI tách thành component nhỏ, mỗi cái một selector. `MarketRow` theo symbol. Bảng **Renders** mới.
+- Test: shared 25, api 69, web 82 (+18). Typecheck, lint, build pass. Dev server lên (web 200, snapshot API trả dữ liệu). Bảng Renders chưa được xem trong trình duyệt thật.
+
+**Quyết định quan trọng**
+
+- Zustand cho domain state, store tự viết cho metrics (user đồng ý).
+- Thêm bộ đếm render ngay lesson này (user đồng ý). Đếm lúc commit, không notify.
+- Pipeline là module state, React chỉ start/stop. Start lần hai dispose lần một (StrictMode).
+- Update immutable từng dòng: dòng khác giữ tham chiếu, nên selective subscription chạy được.
+- Chưa batching: mỗi frame vẫn là một lần ghi store (Lesson 09).
+
+**Câu hỏi của user trong buổi học**
+
+- (không có)
+
+**Chưa làm / để sau**
+
+- Batching / coalescing trước khi ghi store (Lesson 09). Ở 1000 msg/s dòng giá vẫn có thể render theo từng frame.
+- `memo`, đo FPS, virtualization (Lesson 10).
+- Chưa có test render React (cần jsdom + testing-library, chưa thêm dependency). Selective subscription được test ở mức store (tham chiếu + selector).
 
 ### 2026-12-01 — Lesson 06
 
@@ -209,6 +237,6 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Ôn lại nhanh trước buổi sau
 
-1. Tự vẽ timeline "WELCOME → GET /api/orders → event 119, 120, 121 → snapshot seq 120": event nào bị bỏ, event nào được áp ([fintech/05](fintech/05-rest-websocket-sync.md), "Core concept").
-2. Đọc `OrdersService.commit` và `snapshot`: giải thích vì sao publish sau COMMIT, vì sao cần REPEATABLE READ, vì sao ghi tuần tự.
-3. Làm bài tập 1 và 2 trong doc 05. Trả lời câu interview 1, 3, 5 mà không nhìn doc.
+1. Mở bảng **Renders** ở 1000 msg/s. Giải thích vì sao `OrdersTable` đứng yên còn `MarketRow:BTCUSDT` chạy ([fintech/08](fintech/08-react-external-store.md), "Core concept").
+2. Đọc `patchRow` trong `apps/web/src/store/market-store.ts` và `createExternalStore`. Trả lời: nếu mutate thay vì tạo object mới thì UI ra sao?
+3. Làm bài tập 1 và 5 trong doc 08. Trả lời câu interview 2, 3, 5 mà không nhìn doc.

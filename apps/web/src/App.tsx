@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { SYMBOLS } from '@fintech/shared';
 import { fetchHealth } from './api/health';
+import { startRealtime } from './realtime/runtime';
 import { ConnectionPanel } from './features/connection/ConnectionPanel';
 
 type ApiStatus =
@@ -8,6 +9,9 @@ type ApiStatus =
 
 export function App() {
   const [api, setApi] = useState<ApiStatus>({ kind: 'loading' });
+
+  // Lesson 07: the realtime pipeline lives outside React. App only starts it and stops it.
+  useEffect(() => startRealtime(), []);
 
   useEffect(() => {
     const controller = new AbortController();

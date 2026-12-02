@@ -1,6 +1,6 @@
 # Lesson 06 — REST snapshot + WebSocket incremental (Postgres + Prisma)
 
-- **Commit:** (chờ commit)
+- **Commit:** `ff1168e`
 - **Kiến thức:** [fintech/05-rest-websocket-sync](../fintech/05-rest-websocket-sync.md)
 
 ## Mục tiêu
