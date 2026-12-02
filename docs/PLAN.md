@@ -5,8 +5,8 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Trạng thái hiện tại
 
-- **Lesson đang làm:** — (10 xong, chờ commit)
-- **Lesson tiếp theo:** 11 — requestAnimationFrame + chart
+- **Lesson đang làm:** — (11 xong, chờ commit)
+- **Lesson tiếp theo:** 12 — Cursor pagination + infinite scroll
 - **Chạy app:** `pnpm db:up` (Postgres ở cổng **5433**) → `pnpm dev` → web http://localhost:5173, api http://localhost:4000/api, ws ws://localhost:4000/ws
 
 ## Roadmap
@@ -23,13 +23,44 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 | 07  | Zustand + external store + useSyncExternalStore                | ✅ done              | [L07](lessons/lesson-07-external-store.md) · [08](fintech/08-react-external-store.md)                                            | `61d4630` |
 | 08  | Server-driven UI                                               | ✅ done              | [L08](lessons/lesson-08-server-driven-ui.md) · [06](fintech/06-dynamic-ui.md)                                                    | `50e56b6` |
 | 09  | High-frequency: batching/coalescing/throttling                 | ✅ done              | [L09](lessons/lesson-09-batching.md) · [07](fintech/07-websocket-performance.md)                                                 | `5bb9465` |
-| 10  | Rendering perf + selective subscriptions + virtualization      | ✅ done (chờ commit) | [L10](lessons/lesson-10-rendering-performance.md) · [08](fintech/08-react-external-store.md)                                     |           |
-| 11  | requestAnimationFrame + chart                                  | ⬜ todo              | 09-request-animation-frame                                                                                                       |           |
+| 10  | Rendering perf + selective subscriptions + virtualization      | ✅ done              | [L10](lessons/lesson-10-rendering-performance.md) · [08](fintech/08-react-external-store.md)                                     | `717bb5a` |
+| 11  | requestAnimationFrame + chart                                  | ✅ done (chờ commit) | [L11](lessons/lesson-11-raf-chart.md) · [09](fintech/09-request-animation-frame.md)                                              |           |
 | 12  | Cursor pagination + infinite scroll                            | ⬜ todo              | 10-cursor-pagination                                                                                                             |           |
 | 13  | Socket.IO comparison                                           | ⬜ todo              | 11-production-considerations                                                                                                     |           |
 | 14  | Production considerations + final review                       | ⬜ todo              | 11-production-considerations                                                                                                     |           |
 
 ## Nhật ký
+
+### 2026-12-02 — Lesson 11
+
+**Đã làm**
+
+- `apps/web/src/chart/`: `CandleSeries` (nến 1s, 3600/symbol, `version`, resample có cache), `chart-scale` (toán pixel, zoom, pan), `drawChart` (Canvas 2D), `startRenderLoop` (rAF + dirty flag).
+- `ChartWidget` kiểu TradingView thay `ChartPlaceholder`:
+  - filter: symbol, timeframe 1s/5s/15s/1m/5m, Candles/Line;
+  - hiển thị: volume, trục giá có last price, crosshair, legend OHLC %;
+  - thao tác: zoom bằng wheel, kéo để pan, nút Go live, chấm LIVE bằng CSS.
+- `runtime.ts`: `TRADE_CREATED` vào series ngay (giờ server), trước batcher. `chart-store` (toggle debug), metrics `chart`, `ChartDebugPanel`.
+- Test: shared 32, api 74, web 133 (+26). Typecheck, lint, build pass. Chart **chưa** được xem trong trình duyệt thật (phiên không có công cụ trình duyệt).
+
+**Quyết định quan trọng**
+
+- Nến 1s, 3600 nến, symbol mặc định từ layout, có toggle skip-clean / heavy-draw (user đồng ý). User yêu cầu chart gần giống TradingView và có filter.
+- Mọi timeframe resample từ nến 1s ở client. Không có REST lịch sử nến (để bài tập).
+- Nến lấy trade trước batcher, bucket theo timestamp server.
+- Series mutable + `version`, không Zustand. Chuột/zoom chỉ ghi ref. React chỉ render khi đổi filter.
+- Không thêm dependency (loại lightweight-charts: mục tiêu là hiểu cách vẽ).
+
+**Câu hỏi của user trong buổi học**
+
+- Chart làm bằng tool / thư viện gì? (trả lời trong doc 09: không thư viện, Canvas 2D + rAF tự viết; so với lightweight-charts)
+
+**Chưa làm / để sau**
+
+- Không có lịch sử nến khi mở trang: khung 5m chỉ có dữ liệu từ lúc mở. Endpoint `/api/market/candles` là bài tập 6 doc 09.
+- Trade bị mất khi rơi vào nhánh REST snapshot (snapshot không chứa trade) để lại lỗ trong nến.
+- `base.shift()` O(n) mỗi giây. Ring buffer là bài tập 7.
+- Hover vẽ lại cả nến. Tách canvas crosshair là bài tập 4.
 
 ### 2026-12-02 — Lesson 10
 
@@ -316,6 +347,6 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Ôn lại nhanh trước buổi sau
 
-1. Làm bài tập 6 trong [fintech/08](fintech/08-react-external-store.md): đo 4 chế độ của Trade tape ở 1000 msg/s và điền bảng số đo.
-2. Đọc `VirtualTape` trong `apps/web/src/features/trades/TradeTape.tsx`. Giải thích vì sao dịch một khối thay vì từng dòng, và vì sao key theo `tradeId`.
-3. Trả lời câu interview 8, 9, 10 trong doc 08 mà không nhìn doc.
+1. Mở app ở rate 1 rồi 1000. Ghi Draws/s / Skipped/s khi bật và tắt "skip clean frames" (bài tập 1 trong [fintech/09](fintech/09-request-animation-frame.md)).
+2. Đọc `startRenderLoop` (`apps/web/src/chart/render-loop.ts`) và `isDirty` trong `ChartWidget.tsx`. Giải thích vì sao 1000 trade giữa hai frame chỉ tốn một lần vẽ.
+3. Trả lời câu interview 4, 8, 9 trong doc 09 mà không nhìn doc.

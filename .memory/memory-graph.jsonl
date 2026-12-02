@@ -61,6 +61,12 @@
 {"type":"entity","name":"Decision-Separate-Trade-Tape-Store","entityType":"Decision","observations":["Trade tape in its own Zustand store so quotes/books never notify tape readers and trades never notify market rows"]}
 {"type":"entity","name":"Pitfall-Memo-Defeated-By-Index-Key-Or-Per-Row-Style","entityType":"Pitfall","observations":["In a prepend list, index keys or per-row top/transform make every row props change each flush; memo becomes useless"]}
 {"type":"entity","name":"Pitfall-Pnpm-Manifest-Access-Denied","entityType":"Pitfall","observations":["On this Windows machine pnpm add once failed with \"Failed to save the manifest file: Access is denied (os error 5)\" (transient lock); re-running worked"]}
+{"type":"entity","name":"Lesson-11","entityType":"Lesson","observations":["TradingView-style Canvas chart driven by its own requestAnimationFrame loop (apps/web/src/chart/, ChartWidget.tsx)","Filters: symbol, timeframe 1s/5s/15s/1m/5m (resampled client-side from 1s candles), Candles/Line; volume, crosshair, OHLC legend, wheel zoom, drag pan, Go live","Debug: skip clean frames (dirty flag) and heavy draw (+20 ms) toggles; metrics.chart draws/skipped/avg/max ms","Tests: shared 32, api 74, web 133. Not viewed in a real browser in-session. Completed 2026-12-02"]}
+{"type":"entity","name":"Decision-Candles-Fed-Before-Batcher","entityType":"Decision","observations":["TRADE_CREATED feeds candleSeries.addTrade in runtime.ts before MarketBatcher, bucketed by server event.timestamp","Why: candles need every trade for high/low/volume, must not depend on flush mode; replayed trades land in the second they happened"]}
+{"type":"entity","name":"Decision-Mutable-Series-With-Version","entityType":"Decision","observations":["CandleSeries is mutable with a per-symbol version counter, not a Zustand store","Why: only the rAF loop reads it (polls version per frame); avoids allocating a new array per trade at 1000/s"]}
+{"type":"entity","name":"Decision-Chart-Input-In-Ref","entityType":"Decision","observations":["Mouse/wheel/drag write to a ref + uiVersion; setState only on filter change or when follow-live flips","Why: mousemove up to 120/s must not re-render React; loop redraws at most once per frame"]}
+{"type":"entity","name":"Pitfall-Passive-Wheel-Listener","entityType":"Pitfall","observations":["React onWheel is passive, preventDefault is ignored; use addEventListener(\"wheel\", fn, { passive: false }) for zoom"]}
+{"type":"entity","name":"Pitfall-Canvas-DPR-Blur","entityType":"Pitfall","observations":["Canvas backing store must be cssSize x devicePixelRatio and ctx.setTransform(dpr,...), else blurry on Retina; set width only on resize (it clears the canvas)"]}
 {"type":"relation","from":"Lesson-02","to":"Lesson-01","relationType":"builds on"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Zod-Validation","relationType":"implements"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Own-Protocol-Dispatch","relationType":"implements"}
@@ -125,3 +131,9 @@
 {"type":"relation","from":"Lesson-10","to":"Decision-Separate-Trade-Tape-Store","relationType":"implements"}
 {"type":"relation","from":"Lesson-10","to":"Pitfall-Memo-Defeated-By-Index-Key-Or-Per-Row-Style","relationType":"handles"}
 {"type":"relation","from":"Lesson-10","to":"Pitfall-Pnpm-Manifest-Access-Denied","relationType":"handles"}
+{"type":"relation","from":"Lesson-11","to":"Lesson-10","relationType":"builds on"}
+{"type":"relation","from":"Lesson-11","to":"Decision-Candles-Fed-Before-Batcher","relationType":"implements"}
+{"type":"relation","from":"Lesson-11","to":"Decision-Mutable-Series-With-Version","relationType":"implements"}
+{"type":"relation","from":"Lesson-11","to":"Decision-Chart-Input-In-Ref","relationType":"implements"}
+{"type":"relation","from":"Lesson-11","to":"Pitfall-Passive-Wheel-Listener","relationType":"handles"}
+{"type":"relation","from":"Lesson-11","to":"Pitfall-Canvas-DPR-Blur","relationType":"handles"}

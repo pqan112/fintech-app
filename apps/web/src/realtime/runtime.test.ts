@@ -1,5 +1,6 @@
 import type { MarketSnapshotResponse, MarketSymbol, ServerEvent } from '@fintech/shared';
 import { afterEach, describe, expect, it } from 'vitest';
+import { candleSeries } from '../chart/candle-series';
 import { useConnectionStore } from '../store/connection-store';
 import { useMarketStore } from '../store/market-store';
 import { metrics } from '../store/metrics-store';
@@ -175,6 +176,33 @@ describe('realtime runtime (Lesson 07)', () => {
     off();
     expect(tapeNotifications).toBe(1);
     expect(useTradeTapeStore.getState().trades[0]?.tradeId).toBe('x1');
+  });
+
+  it('Lesson 11: every trade reaches the candle series at once, bucketed by server time', async () => {
+    const t = start();
+    dispose = t.dispose;
+    await liveFromSnapshot(t, 10);
+    const trade = (seq: number, p: string, q: string, timestamp: string): ServerEvent => ({
+      type: 'TRADE_CREATED',
+      stream: 'market:BTCUSDT',
+      seq,
+      timestamp,
+      payload: { tradeId: `t${seq}`, symbol: 'BTCUSDT', price: p, quantity: q, side: 'BUY' },
+    });
+    t.socket.serverSends(trade(11, '100.00', '1', '2026-12-01T10:00:05.100Z'));
+    t.socket.serverSends(trade(12, '103.50', '2', '2026-12-01T10:00:05.900Z'));
+    // No animation frame ran: the series is not batched (high/low/volume need every trade).
+    expect(candleSeries.candles('BTCUSDT', '1s')).toEqual([
+      {
+        time: Date.parse('2026-12-01T10:00:05.000Z'),
+        open: 100,
+        high: 103.5,
+        low: 100,
+        close: 103.5,
+        volume: 3,
+        trades: 2,
+      },
+    ]);
   });
 
   it('a market tick does not touch the orders store', async () => {

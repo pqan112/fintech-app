@@ -2,6 +2,7 @@ import { MarketHeading, MarketTable } from '../market/MarketTable';
 import { OrderBookPanel } from '../market/OrderBookPanel';
 import { RateSelector } from '../market/RateSelector';
 import { OrdersPanel } from '../orders/OrdersPanel';
+import { ChartDebugPanel } from './ChartDebugPanel';
 import { BadFrameControls, ConnectionControls } from './ConnectionControls';
 import { ConnectionStatus, SessionInfo } from './ConnectionStatus';
 import { DebugLog } from './DebugLog';
@@ -33,6 +34,9 @@ export function ConnectionPanel() {
       <h3>Pipeline: four frequencies (Lesson 09)</h3>
       <FlushModeSelector />
       <FrequencyPanel />
+
+      <h3>Chart render loop (Lesson 11: requestAnimationFrame)</h3>
+      <ChartDebugPanel />
 
       <MarketHeading />
       <ProfiledSection id="MarketTable">

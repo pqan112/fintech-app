@@ -14,6 +14,17 @@ export interface RenderTimeStat {
   maxMs: number;
 }
 
+/** Lesson 11: the chart's rAF loop, during the last full second. */
+export interface ChartDrawStat {
+  /** Frames where the canvas was redrawn. */
+  draws: number;
+  /** Frames skipped because nothing changed (dirty flag clean). */
+  skipped: number;
+  /** Average and slowest draw, ms. */
+  avgMs: number;
+  maxMs: number;
+}
+
 /** Commits of one component: total since start, and in the last full second. */
 export interface RenderStat {
   total: number;
@@ -62,6 +73,8 @@ export interface MetricsSnapshot {
   renders: Record<string, RenderStat>;
   /** Lesson 10: per Profiler region. */
   renderTime: Record<string, RenderTimeStat>;
+  /** Lesson 11. */
+  chart: ChartDrawStat;
   /** Lesson 09. */
   perSec: PipelineRates;
   totals: PipelineTotals;
@@ -77,6 +90,7 @@ const ZERO_RATES: PipelineRates = {
   fps: 0,
 };
 const ZERO_TOTALS: PipelineTotals = { processed: 0, coalesced: 0, trimmed: 0, stateUpdates: 0 };
+const ZERO_CHART: ChartDrawStat = { draws: 0, skipped: 0, avgMs: 0, maxMs: 0 };
 
 export const INITIAL_METRICS: MetricsSnapshot = {
   received: 0,
@@ -87,6 +101,7 @@ export const INITIAL_METRICS: MetricsSnapshot = {
   faults: { dropped: 0, delayed: 0 },
   renders: {},
   renderTime: {},
+  chart: ZERO_CHART,
   perSec: ZERO_RATES,
   totals: ZERO_TOTALS,
 };
@@ -136,6 +151,9 @@ export function createMetrics() {
   /** Lesson 10: accumulates during the current second, published at rollSecond. */
   const timing = new Map<string, { ms: number; commits: number; maxMs: number }>();
   let renderTime: Record<string, RenderTimeStat> = {};
+  /** Lesson 11: accumulates during the current second, published at rollSecond. */
+  const chartAcc = { draws: 0, skipped: 0, ms: 0, maxMs: 0 };
+  let chart: ChartDrawStat = ZERO_CHART;
 
   return {
     store,
@@ -176,6 +194,16 @@ export function createMetrics() {
         t.maxMs = Math.max(t.maxMs, ms);
       } else timing.set(region, { ms, commits: 1, maxMs: ms });
     },
+    /** Lesson 11: one chart frame that was drawn, and how long the draw took. */
+    countChartDraw(ms: number): void {
+      chartAcc.draws += 1;
+      chartAcc.ms += ms;
+      chartAcc.maxMs = Math.max(chartAcc.maxMs, ms);
+    },
+    /** Lesson 11: one chart frame skipped (nothing changed). */
+    countChartSkip(): void {
+      chartAcc.skipped += 1;
+    },
     /** Called once per second: turns "frames so far" into rates. */
     rollSecond(): void {
       for (const counter of [network, processed, coalesced, trimmed, stateUpdates, frames]) {
@@ -188,6 +216,13 @@ export function createMetrics() {
         t.commits = 0;
         t.maxMs = 0;
       }
+      chart = {
+        draws: chartAcc.draws,
+        skipped: chartAcc.skipped,
+        avgMs: chartAcc.draws ? chartAcc.ms / chartAcc.draws : 0,
+        maxMs: chartAcc.maxMs,
+      };
+      chartAcc.draws = chartAcc.skipped = chartAcc.ms = chartAcc.maxMs = 0;
       rendersPerSec = 0;
       for (const stat of renders.values()) {
         roll(stat);
@@ -225,6 +260,7 @@ export function createMetrics() {
         faults: stats ? stats.faults : prev.faults,
         renders: renderStats,
         renderTime,
+        chart,
       });
     },
     reset(): void {
@@ -239,6 +275,8 @@ export function createMetrics() {
       renders.clear();
       timing.clear();
       renderTime = {};
+      chartAcc.draws = chartAcc.skipped = chartAcc.ms = chartAcc.maxMs = 0;
+      chart = ZERO_CHART;
       store.setState(INITIAL_METRICS);
     },
   };

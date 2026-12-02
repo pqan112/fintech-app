@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react';
 import type { Widget, WidgetComponent, WidgetPropsOf } from '@fintech/shared';
-import { ChartPlaceholder } from './widgets/ChartPlaceholder';
+import { ChartWidget } from './widgets/ChartWidget';
 import { MetricCard } from './widgets/MetricCard';
 import { OrderBookWidget } from './widgets/OrderBookWidget';
 import { TradeTable } from './widgets/TradeTable';
@@ -16,7 +16,7 @@ const registry: Registry = {
   'metric-card': MetricCard,
   'order-book': OrderBookWidget,
   'trade-table': TradeTable,
-  chart: ChartPlaceholder,
+  chart: ChartWidget,
 };
 
 /**

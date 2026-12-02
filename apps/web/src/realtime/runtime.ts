@@ -6,6 +6,7 @@ import {
   type ServerEvent,
 } from '@fintech/shared';
 import { fetchMarketSnapshot } from '../api/market';
+import { candleSeries } from '../chart/candle-series';
 import { fetchOrdersSnapshot } from '../api/orders';
 import {
   connectionActions,
@@ -109,6 +110,7 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
   marketActions.reset();
   ordersActions.reset();
   tapeActions.reset();
+  candleSeries.reset();
   connectionActions.reset();
   metrics.reset();
 
@@ -245,6 +247,16 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
         count(batcher.add({ kind: 'quote', payload: event.payload }));
         break;
       case 'TRADE_CREATED':
+        // Lesson 11: candles need EVERY trade (high, low, volume), so they are fed here,
+        // before any coalescing, with the server's timestamp (a replayed trade lands in the
+        // second it happened, not the second it arrived). O(1), no store write, no render:
+        // the chart's own rAF loop notices the new version and redraws.
+        candleSeries.addTrade(
+          event.payload.symbol,
+          Number(event.payload.price),
+          Number(event.payload.quantity),
+          Date.parse(event.timestamp),
+        );
         count(batcher.add({ kind: 'trade', payload: event.payload }));
         break;
       case 'ORDER_BOOK_UPDATE':

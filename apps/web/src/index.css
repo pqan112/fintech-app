@@ -136,3 +136,76 @@ body {
   padding: 0 8px;
   box-sizing: border-box;
 }
+
+/* Lesson 11: canvas chart. Spans the whole widget grid row. */
+.widget.chart {
+  grid-column: 1 / -1;
+}
+
+.chart-toolbar {
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.chart-toolbar button.active {
+  background: #2b3139;
+  color: #f0b90b;
+}
+
+.chart-sep {
+  width: 1px;
+  height: 18px;
+  background: #2b3139;
+}
+
+.chart-hint {
+  margin-left: auto;
+  font-size: 11px;
+}
+
+.chart-canvas {
+  position: relative;
+  height: 380px;
+}
+
+/* The canvas fills the box; its pixel size is set in JS (width × devicePixelRatio). */
+.chart-canvas canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+
+/*
+ * Lesson 11: a pulsing dot is declarative and never changes with data, so it is a CSS
+ * animation, not a rAF loop. opacity/transform animations can run on the compositor
+ * (off the main thread), so no JS runs per frame for it.
+ */
+.live-dot {
+  color: #0ecb81;
+  font-size: 11px;
+}
+
+.live-dot::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: #0ecb81;
+  animation: live-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes live-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.3;
+    transform: scale(0.7);
+  }
+}
