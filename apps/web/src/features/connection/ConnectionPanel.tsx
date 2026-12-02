@@ -8,7 +8,9 @@ import { DebugLog } from './DebugLog';
 import { FlushModeSelector } from './FlushModeSelector';
 import { FrequencyPanel } from './FrequencyPanel';
 import { RecoveryPanel } from './RecoveryPanel';
-import { RenderCounts } from './RenderCounts';
+import { ProfiledSection } from '../perf/ProfiledSection';
+import { TradeTape } from '../trades/TradeTape';
+import { RenderCounts, RenderTimes } from './RenderCounts';
 
 /**
  * Lesson 07: layout only. It reads no store, so it renders once.
@@ -33,14 +35,26 @@ export function ConnectionPanel() {
       <FrequencyPanel />
 
       <MarketHeading />
-      <MarketTable />
+      <ProfiledSection id="MarketTable">
+        <MarketTable />
+      </ProfiledSection>
 
       <OrderBookPanel />
 
-      <OrdersPanel />
+      <ProfiledSection id="OrdersPanel">
+        <OrdersPanel />
+      </ProfiledSection>
+
+      <h3>Trade tape (Lesson 10: virtualization + memo)</h3>
+      <ProfiledSection id="TradeTape">
+        <TradeTape />
+      </ProfiledSection>
 
       <h3>Renders (Lesson 07: who re-renders, how often)</h3>
       <RenderCounts />
+
+      <h3>Render time (Lesson 10: React Profiler, dev only)</h3>
+      <RenderTimes />
 
       <h3>Debug: send a bad frame</h3>
       <BadFrameControls />

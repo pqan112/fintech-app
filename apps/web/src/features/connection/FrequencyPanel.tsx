@@ -14,7 +14,7 @@ export function FrequencyPanel() {
     ['Network', 'frames from the socket', perSec.network, null],
     ['Processed', 'passed seq checks', perSec.processed, totals.processed],
     ['Coalesced', 'replaced before shown', perSec.coalesced, totals.coalesced],
-    ['Trimmed', 'trades beyond 20/symbol', perSec.trimmed, totals.trimmed],
+    ['Trimmed', 'trades beyond the tape limit', perSec.trimmed, totals.trimmed],
     ['State updates', 'market store writes', perSec.stateUpdates, totals.stateUpdates],
     ['Renders', 'component commits', perSec.renders, null],
     ['FPS', 'frames the browser drew', perSec.fps, null],

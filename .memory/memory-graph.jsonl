@@ -55,6 +55,12 @@
 {"type":"entity","name":"Decision-Flush-Before-Snapshot","entityType":"Decision","observations":["Before applying a REST snapshot, flush the pending batch: it holds frames older than the snapshot that would otherwise overwrite it. Flush rather than discard because the snapshot carries no trades"]}
 {"type":"entity","name":"Pitfall-Unbounded-Batch-Hidden-Tab","entityType":"Pitfall","observations":["rAF stops in hidden tabs; any per-message array in the batch grows forever. First MarketBatcher kept trimmed trades in an order array. Fixed with one bounded trades array + per-symbol counts"]}
 {"type":"entity","name":"Pitfall-Helper-Exported-From-Test-File","entityType":"Pitfall","observations":["Importing a helper from a .test.ts file also registers and runs that file's tests. Put shared test helpers under realtime/testing/"]}
+{"type":"entity","name":"Lesson-10","entityType":"Lesson","observations":["Trade tape: separate trade-tape-store (10 000 newest trades, reuses trade objects); TradeTape with virtualized and memo-rows toggles","@tanstack/react-virtual 3.14 useVirtualizer; rows in one translateY block, key by tradeId so memo(TradeRow) skips unchanged rows","React <Profiler> via ProfiledSection -> metrics.renderTime (ms/s, commits/s, max ms), RenderTimes table; dev only","Batcher maxTradesPerSymbol raised from 20 to TAPE_LIMIT","Tests: shared 32, api 74, web 107. Browser measurements not yet taken. Completed 2026-12-02"]}
+{"type":"entity","name":"Decision-TanStack-Virtual","entityType":"Decision","observations":["User chose @tanstack/react-virtual over hand-written virtualization. Library computes visible range; repo controls rendering"]}
+{"type":"entity","name":"Decision-Virtual-Block-Translate-For-Memo","entityType":"Decision","observations":["Translate ONE block by items[0].start instead of per-row transform, and key rows by tradeId: a row only gets {trade}, so memo works when trades are prepended or the list scrolls"]}
+{"type":"entity","name":"Decision-Separate-Trade-Tape-Store","entityType":"Decision","observations":["Trade tape in its own Zustand store so quotes/books never notify tape readers and trades never notify market rows"]}
+{"type":"entity","name":"Pitfall-Memo-Defeated-By-Index-Key-Or-Per-Row-Style","entityType":"Pitfall","observations":["In a prepend list, index keys or per-row top/transform make every row props change each flush; memo becomes useless"]}
+{"type":"entity","name":"Pitfall-Pnpm-Manifest-Access-Denied","entityType":"Pitfall","observations":["On this Windows machine pnpm add once failed with \"Failed to save the manifest file: Access is denied (os error 5)\" (transient lock); re-running worked"]}
 {"type":"relation","from":"Lesson-02","to":"Lesson-01","relationType":"builds on"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Zod-Validation","relationType":"implements"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Own-Protocol-Dispatch","relationType":"implements"}
@@ -113,3 +119,9 @@
 {"type":"relation","from":"Lesson-09","to":"Decision-Flush-Before-Snapshot","relationType":"implements"}
 {"type":"relation","from":"Lesson-09","to":"Pitfall-Unbounded-Batch-Hidden-Tab","relationType":"handles"}
 {"type":"relation","from":"Lesson-09","to":"Pitfall-Helper-Exported-From-Test-File","relationType":"handles"}
+{"type":"relation","from":"Lesson-10","to":"Lesson-09","relationType":"builds on"}
+{"type":"relation","from":"Lesson-10","to":"Decision-TanStack-Virtual","relationType":"implements"}
+{"type":"relation","from":"Lesson-10","to":"Decision-Virtual-Block-Translate-For-Memo","relationType":"implements"}
+{"type":"relation","from":"Lesson-10","to":"Decision-Separate-Trade-Tape-Store","relationType":"implements"}
+{"type":"relation","from":"Lesson-10","to":"Pitfall-Memo-Defeated-By-Index-Key-Or-Per-Row-Style","relationType":"handles"}
+{"type":"relation","from":"Lesson-10","to":"Pitfall-Pnpm-Manifest-Access-Denied","relationType":"handles"}

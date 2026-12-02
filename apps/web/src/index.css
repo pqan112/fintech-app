@@ -119,3 +119,20 @@ body {
 .panel + .panel {
   margin-top: 16px;
 }
+
+/* Lesson 10: trade tape. Row height must match ROW_HEIGHT in TradeTape.tsx. */
+.tape {
+  height: 308px;
+  overflow-y: auto;
+  border: 1px solid #2b3139;
+  font-variant-numeric: tabular-nums;
+}
+
+.tape-row {
+  display: grid;
+  grid-template-columns: 90px 50px 1fr 1fr;
+  height: 22px;
+  line-height: 22px;
+  padding: 0 8px;
+  box-sizing: border-box;
+}

@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@fintech/shared": "workspace:*",
+    "@tanstack/react-virtual": "^3.14.31",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zustand": "^5.1.0"

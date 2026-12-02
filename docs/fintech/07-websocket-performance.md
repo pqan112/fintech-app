@@ -165,12 +165,12 @@ WS 1000 msg/s ─► StreamSync (seq, gap) ─► MarketBatcher ──flush─�
 
 Trước Lesson 09: State updates = Processed (mỗi frame một lần ghi). Sau: State updates ≤ số frame vẽ (chế độ `frame`), hoặc 10/s, 2/s (chế độ throttle).
 
-| Loại                     | Bản chất                     | Batcher làm gì                                                                                         |
-| ------------------------ | ---------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `PRICE_UPDATE`           | trạng thái                   | `Map<symbol, latest>`: bản mới **thay** bản cũ (coalesce)                                              |
-| `ORDER_BOOK_UPDATE`      | trạng thái (snapshot top 10) | như trên                                                                                               |
-| `TRADE_CREATED`          | sự kiện                      | mảng theo thứ tự đến (batch). Quá 20/symbol thì bỏ cái **cũ nhất** (trimmed), vì store cũng chỉ giữ 20 |
-| `ORDER_UPDATED`, control | hiếm (~1/1.5 s)              | không qua batcher, ghi thẳng                                                                           |
+| Loại                     | Bản chất                     | Batcher làm gì                                                                                                                                                  |
+| ------------------------ | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PRICE_UPDATE`           | trạng thái                   | `Map<symbol, latest>`: bản mới **thay** bản cũ (coalesce)                                                                                                       |
+| `ORDER_BOOK_UPDATE`      | trạng thái (snapshot top 10) | như trên                                                                                                                                                        |
+| `TRADE_CREATED`          | sự kiện                      | mảng theo thứ tự đến (batch). Quá 20/symbol thì bỏ cái **cũ nhất** (trimmed), vì store cũng chỉ giữ 20. Lesson 10 nâng lên `TAPE_LIMIT` (10 000) cho trade tape |
+| `ORDER_UPDATED`, control | hiếm (~1/1.5 s)              | không qua batcher, ghi thẳng                                                                                                                                    |
 
 Chế độ flush (`flush-scheduler.ts`), đổi được ngay trên UI:
 

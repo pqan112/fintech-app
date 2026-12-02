@@ -1,6 +1,6 @@
 # Lesson 09 — High-frequency: batching / coalescing / throttling
 
-- **Commit:** (chờ commit)
+- **Commit:** `5bb9465`
 - **Kiến thức:** [fintech/07-websocket-performance](../fintech/07-websocket-performance.md) (các mục "Lesson 09")
 
 ## Mục tiêu

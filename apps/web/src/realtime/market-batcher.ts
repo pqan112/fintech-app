@@ -23,7 +23,11 @@ export type MarketUpdate =
 export type AddResult = 'queued' | 'coalesced' | 'trimmed';
 
 export interface MarketBatcherOptions {
-  /** Same as the store's recentTrades limit: queuing more than the UI keeps is wasted work. */
+  /**
+   * Queuing more trades than the UI keeps is wasted work. Lesson 09 used 20 (recentTrades).
+   * Lesson 10: the trade tape keeps TAPE_LIMIT trades, and one symbol can fill it alone,
+   * so the runtime passes TAPE_LIMIT.
+   */
   maxTradesPerSymbol: number;
 }
 
@@ -108,8 +112,9 @@ export class MarketBatcher {
           this.tradesPerSymbol.set(symbol, count);
           return 'queued';
         }
-        // Drop the oldest queued trade of this symbol. The array is small (bounded), so a
-        // linear search is fine and keeps the code obvious.
+        // Drop the oldest queued trade of this symbol. Only reached when the batch is full
+        // (hidden tab for minutes). The oldest of a symbol is near the front, so findIndex is
+        // short; splice moves at most 3 × maxTradesPerSymbol pointers.
         this.trades.splice(
           this.trades.findIndex((t) => t.symbol === symbol),
           1,

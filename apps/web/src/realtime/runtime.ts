@@ -12,9 +12,10 @@ import {
   useConnectionStore,
   type FaultToggles,
 } from '../store/connection-store';
-import { marketActions, RECENT_TRADES_LIMIT } from '../store/market-store';
+import { marketActions } from '../store/market-store';
 import { metrics } from '../store/metrics-store';
 import { ordersActions } from '../store/orders-store';
+import { TAPE_LIMIT, tapeActions } from '../store/trade-tape-store';
 import {
   ConnectionManager,
   INITIAL_SNAPSHOT,
@@ -107,6 +108,7 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
   current?.dispose();
   marketActions.reset();
   ordersActions.reset();
+  tapeActions.reset();
   connectionActions.reset();
   metrics.reset();
 
@@ -128,10 +130,12 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
   const batcher = new MarketBatcher(
     (batch) => {
       marketActions.applyBatch(batch);
+      // Lesson 10: the tape is a separate store; quotes and books never notify its readers.
+      tapeActions.appendTrades(batch.trades);
       metrics.countStateUpdate();
     },
     createSchedule(flushMode, frames),
-    { maxTradesPerSymbol: RECENT_TRADES_LIMIT },
+    { maxTradesPerSymbol: TAPE_LIMIT },
   );
   const count = (result: AddResult) => {
     if (result === 'coalesced') metrics.countCoalesced();

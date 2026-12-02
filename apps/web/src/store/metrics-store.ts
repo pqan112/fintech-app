@@ -4,6 +4,16 @@ import type { OrderSyncStats } from '../realtime/order-sync';
 import type { SyncStats } from '../realtime/stream-sync';
 import { createExternalStore, useExternalStore } from './external-store';
 
+/** Lesson 10: render time of one <Profiler> region, measured by React (dev only). */
+export interface RenderTimeStat {
+  /** ms spent rendering this region during the last full second. */
+  msPerSec: number;
+  /** Commits of the region during the last full second. */
+  commitsPerSec: number;
+  /** Slowest single commit during the last full second. */
+  maxMs: number;
+}
+
 /** Commits of one component: total since start, and in the last full second. */
 export interface RenderStat {
   total: number;
@@ -50,6 +60,8 @@ export interface MetricsSnapshot {
   faults: FaultStats;
   /** Render frequency, per component name. */
   renders: Record<string, RenderStat>;
+  /** Lesson 10: per Profiler region. */
+  renderTime: Record<string, RenderTimeStat>;
   /** Lesson 09. */
   perSec: PipelineRates;
   totals: PipelineTotals;
@@ -74,6 +86,7 @@ export const INITIAL_METRICS: MetricsSnapshot = {
   orders: null,
   faults: { dropped: 0, delayed: 0 },
   renders: {},
+  renderTime: {},
   perSec: ZERO_RATES,
   totals: ZERO_TOTALS,
 };
@@ -120,6 +133,9 @@ export function createMetrics() {
   let frames = newCounter();
   let rendersPerSec = 0;
   const renders = new Map<string, RateCounter>();
+  /** Lesson 10: accumulates during the current second, published at rollSecond. */
+  const timing = new Map<string, { ms: number; commits: number; maxMs: number }>();
+  let renderTime: Record<string, RenderTimeStat> = {};
 
   return {
     store,
@@ -151,10 +167,26 @@ export function createMetrics() {
       if (stat) stat.total += 1;
       else renders.set(name, { ...newCounter(), total: 1 });
     },
+    /** Lesson 10: one Profiler commit (actualDuration in ms). */
+    countRenderTime(region: string, ms: number): void {
+      const t = timing.get(region);
+      if (t) {
+        t.ms += ms;
+        t.commits += 1;
+        t.maxMs = Math.max(t.maxMs, ms);
+      } else timing.set(region, { ms, commits: 1, maxMs: ms });
+    },
     /** Called once per second: turns "frames so far" into rates. */
     rollSecond(): void {
       for (const counter of [network, processed, coalesced, trimmed, stateUpdates, frames]) {
         roll(counter);
+      }
+      renderTime = {};
+      for (const [region, t] of timing) {
+        renderTime[region] = { msPerSec: t.ms, commitsPerSec: t.commits, maxMs: t.maxMs };
+        t.ms = 0;
+        t.commits = 0;
+        t.maxMs = 0;
       }
       rendersPerSec = 0;
       for (const stat of renders.values()) {
@@ -192,6 +224,7 @@ export function createMetrics() {
         orders: stats ? stats.orders : prev.orders,
         faults: stats ? stats.faults : prev.faults,
         renders: renderStats,
+        renderTime,
       });
     },
     reset(): void {
@@ -204,6 +237,8 @@ export function createMetrics() {
       frames = newCounter();
       rendersPerSec = 0;
       renders.clear();
+      timing.clear();
+      renderTime = {};
       store.setState(INITIAL_METRICS);
     },
   };

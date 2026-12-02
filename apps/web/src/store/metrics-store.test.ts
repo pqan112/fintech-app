@@ -67,6 +67,23 @@ describe('metrics store (Lesson 07)', () => {
     expect(m.store.getSnapshot().totals.stateUpdates).toBe(61);
   });
 
+  it('sums Profiler render time per region per second (Lesson 10)', () => {
+    const m = createMetrics();
+    m.countRenderTime('TradeTape', 2);
+    m.countRenderTime('TradeTape', 5);
+    m.rollSecond();
+    m.countRenderTime('TradeTape', 100); // next second
+    m.publish(null);
+    expect(m.store.getSnapshot().renderTime.TradeTape).toEqual({
+      msPerSec: 7,
+      commitsPerSec: 2,
+      maxMs: 5,
+    });
+    m.rollSecond();
+    m.publish(null);
+    expect(m.store.getSnapshot().renderTime.TradeTape?.msPerSec).toBe(100);
+  });
+
   it('keeps the last published stats when publish(null) is called', () => {
     const m = createMetrics();
     m.publish(stats as never);

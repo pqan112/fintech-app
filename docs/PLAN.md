@@ -5,8 +5,8 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Trạng thái hiện tại
 
-- **Lesson đang làm:** — (09 xong, chờ commit)
-- **Lesson tiếp theo:** 10 — Rendering perf + selective subscriptions + virtualization
+- **Lesson đang làm:** — (10 xong, chờ commit)
+- **Lesson tiếp theo:** 11 — requestAnimationFrame + chart
 - **Chạy app:** `pnpm db:up` (Postgres ở cổng **5433**) → `pnpm dev` → web http://localhost:5173, api http://localhost:4000/api, ws ws://localhost:4000/ws
 
 ## Roadmap
@@ -22,14 +22,40 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 | 06  | REST snapshot + WS incremental (Postgres + Prisma)             | ✅ done              | [L06](lessons/lesson-06-rest-snapshot.md) · [05](fintech/05-rest-websocket-sync.md)                                              | `ff1168e` |
 | 07  | Zustand + external store + useSyncExternalStore                | ✅ done              | [L07](lessons/lesson-07-external-store.md) · [08](fintech/08-react-external-store.md)                                            | `61d4630` |
 | 08  | Server-driven UI                                               | ✅ done              | [L08](lessons/lesson-08-server-driven-ui.md) · [06](fintech/06-dynamic-ui.md)                                                    | `50e56b6` |
-| 09  | High-frequency: batching/coalescing/throttling                 | ✅ done (chờ commit) | [L09](lessons/lesson-09-batching.md) · [07](fintech/07-websocket-performance.md)                                                 |           |
-| 10  | Rendering perf + selective subscriptions + virtualization      | ⬜ todo              | 08-react-external-store                                                                                                          |           |
+| 09  | High-frequency: batching/coalescing/throttling                 | ✅ done              | [L09](lessons/lesson-09-batching.md) · [07](fintech/07-websocket-performance.md)                                                 | `5bb9465` |
+| 10  | Rendering perf + selective subscriptions + virtualization      | ✅ done (chờ commit) | [L10](lessons/lesson-10-rendering-performance.md) · [08](fintech/08-react-external-store.md)                                     |           |
 | 11  | requestAnimationFrame + chart                                  | ⬜ todo              | 09-request-animation-frame                                                                                                       |           |
 | 12  | Cursor pagination + infinite scroll                            | ⬜ todo              | 10-cursor-pagination                                                                                                             |           |
 | 13  | Socket.IO comparison                                           | ⬜ todo              | 11-production-considerations                                                                                                     |           |
 | 14  | Production considerations + final review                       | ⬜ todo              | 11-production-considerations                                                                                                     |           |
 
 ## Nhật ký
+
+### 2026-12-02 — Lesson 10
+
+**Đã làm**
+
+- Thêm `@tanstack/react-virtual` 3.14. Store riêng `trade-tape-store` (10 000 trade, tái dùng object).
+- `TradeTape` với checkbox virtualized / memo rows, `TradeRow` + `MemoTradeRow`, `ProfiledSection` (`<Profiler>`) cho MarketTable / OrdersPanel / TradeTape, bảng **Render time**.
+- Runtime: flush ghi thêm vào tape. Batcher nhận `maxTradesPerSymbol: TAPE_LIMIT`.
+- Test: shared 32, api 74, web 107 (+6). Typecheck, lint, build pass. **Chưa** đo trong trình duyệt thật: bảng số đo trong doc 08 để trống (bài tập 6).
+
+**Quyết định quan trọng**
+
+- User chọn `@tanstack/react-virtual` thay vì tự viết. Tape 10 000. Profiler chỉ ở dev.
+- Một khối `translateY` chứa các dòng + key theo `tradeId`: prop duy nhất của dòng là `trade`, nên `memo` có tác dụng.
+- Giới hạn trade của batcher từ 20/symbol lên `TAPE_LIMIT` (tape không được thiếu trade khi throttle).
+- Tắt rule `react-hooks/incompatible-library` đúng một dòng (rule dành cho React Compiler, repo không dùng).
+
+**Câu hỏi của user trong buổi học**
+
+- (không có)
+
+**Chưa làm / để sau**
+
+- Chưa có test render React (jsdom + testing-library). Virtualization và memo kiểm bằng quan sát.
+- Tape trôi khi user đang cuộn mà trade mới đổ vào (bài tập 9 trong doc 08).
+- `marketActions.applyPrice` / `applyTrade` / `applyBook` vẫn chỉ dùng trong test.
 
 ### 2026-12-02 — Lesson 09
 
@@ -290,6 +316,6 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Ôn lại nhanh trước buổi sau
 
-1. Ở 1000 msg/s, đổi `immediate` ↔ `per frame`. Đọc bốn tần số và giải thích từng cột ([fintech/07](fintech/07-websocket-performance.md), "Lesson 09: bốn tần số").
-2. Đọc `MarketBatcher.add` / `flush` trong `apps/web/src/realtime/market-batcher.ts`. Trả lời: vì sao trade không coalesce? Vì sao lô có giới hạn?
-3. Làm bài tập 10 (xoá `flushNow`) trong doc 07. Trả lời câu interview 7, 9, 10 mà không nhìn doc.
+1. Làm bài tập 6 trong [fintech/08](fintech/08-react-external-store.md): đo 4 chế độ của Trade tape ở 1000 msg/s và điền bảng số đo.
+2. Đọc `VirtualTape` trong `apps/web/src/features/trades/TradeTape.tsx`. Giải thích vì sao dịch một khối thay vì từng dòng, và vì sao key theo `tradeId`.
+3. Trả lời câu interview 8, 9, 10 trong doc 08 mà không nhìn doc.

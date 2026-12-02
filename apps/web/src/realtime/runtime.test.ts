@@ -4,6 +4,7 @@ import { useConnectionStore } from '../store/connection-store';
 import { useMarketStore } from '../store/market-store';
 import { metrics } from '../store/metrics-store';
 import { useOrdersStore } from '../store/orders-store';
+import { useTradeTapeStore } from '../store/trade-tape-store';
 import { realtime, startRealtime } from './runtime';
 import { fakeFrames } from './testing/fake-frames';
 import { Fake, FakeWebSocket, lastSocket } from './testing/fake-websocket';
@@ -152,6 +153,28 @@ describe('realtime runtime (Lesson 07)', () => {
     t.socket.serverSends(price(12));
     off();
     expect(writes).toBe(2);
+  });
+
+  it('Lesson 10: trades reach the tape at flush; a price tick never notifies the tape', async () => {
+    const t = start();
+    dispose = t.dispose;
+    await liveFromSnapshot(t, 10);
+    let tapeNotifications = 0;
+    const off = useTradeTapeStore.subscribe(() => tapeNotifications++);
+    t.socket.serverSends(price(11));
+    t.runFrame();
+    expect(tapeNotifications).toBe(0);
+    t.socket.serverSends({
+      type: 'TRADE_CREATED',
+      stream: 'market:BTCUSDT',
+      seq: 12,
+      timestamp: at,
+      payload: { tradeId: 'x1', symbol: 'BTCUSDT', price: '12.00', quantity: '1', side: 'SELL' },
+    });
+    t.runFrame();
+    off();
+    expect(tapeNotifications).toBe(1);
+    expect(useTradeTapeStore.getState().trades[0]?.tradeId).toBe('x1');
   });
 
   it('a market tick does not touch the orders store', async () => {
