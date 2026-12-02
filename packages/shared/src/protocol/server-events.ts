@@ -61,7 +61,13 @@ const ordersEvent = <const T extends string, P extends z.ZodType>(type: T, paylo
 const transactionsEvent = <const T extends string, P extends z.ZodType>(type: T, payload: P) =>
   serverEvent(type, TransactionsStreamSchema, payload);
 
-export const ErrorCodeSchema = z.enum(['INVALID_JSON', 'INVALID_MESSAGE', 'UNSUPPORTED_TYPE']);
+export const ErrorCodeSchema = z.enum([
+  'INVALID_JSON',
+  'INVALID_MESSAGE',
+  'UNSUPPORTED_TYPE',
+  /** Lesson 14: too many commands. Keep going and the server closes the socket (1008). */
+  'RATE_LIMITED',
+]);
 
 /** Also the result type of a failed parse, so a parse failure maps 1:1 onto an ERROR event. */
 export const ProtocolErrorSchema = z.object({

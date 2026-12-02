@@ -54,6 +54,25 @@ export function ConnectionControls() {
   );
 }
 
+/** Lesson 14: break the server's rules on purpose (watch the Server table and the log). */
+export function AbuseControls() {
+  useRenderCount('AbuseControls');
+  const open = useIsOpen();
+  return (
+    <div className="row">
+      <button onClick={() => realtime.spamCommands(60)} disabled={!open}>
+        Spam 60 commands
+      </button>
+      <button onClick={() => realtime.spamCommands(200)} disabled={!open}>
+        Spam 200 commands
+      </button>
+      <span className="muted">
+        burst 40 then RATE_LIMITED · 100 refused in a row → close 1008 → reconnect
+      </span>
+    </div>
+  );
+}
+
 export function BadFrameControls() {
   useRenderCount('BadFrameControls');
   const open = useIsOpen();

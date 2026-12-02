@@ -79,6 +79,11 @@
 {"type":"entity","name":"Concept-SocketIO-Send-Buffer","entityType":"Concept","observations":["socket.io-client buffers emits while disconnected and sends them on reconnect, without error","Fintech risk: stale orders; fix by checking connected / volatile / server rejecting old createdAt"]}
 {"type":"entity","name":"Pitfall-Windows-Pnpm-Child-Process","entityType":"Pitfall","observations":["Stopping a background \"pnpm server\" task on Windows leaves the node child running (EADDRINUSE); stop the node PID itself"]}
 {"type":"entity","name":"Pitfall-SocketIO-Recovered-Undefined","entityType":"Pitfall","observations":["Client socket.recovered is undefined (not false) when the server has no connectionStateRecovery"]}
+{"type":"entity","name":"Lesson-14","entityType":"Lesson","observations":["Production considerations + final review, done 2026-12-02 (commit pending)","Origin allowlist via verifyClient (401), maxPayload 16KB (1009), token bucket 40 burst/20 per s before zod parse, RATE_LIMITED once then close 1008 after 100 refusals","Slow consumer: drop stream frames >1MB bufferedAmount, terminate >8MB","GET /api/metrics JSON (ServerMetrics, monitorEventLoopDelay), GET /api/health/ready SELECT 1 with 1s timeout -> 503","Auth ticket and multi-instance scaling are design-only in doc 11","Next: user will open a separate PR migrating main app to Socket.IO"]}
+{"type":"entity","name":"RateLimitBeforeParse","entityType":"Decision","observations":["Token bucket runs before parseClientCommand so a flood spends no JSON.parse CPU","Only one ERROR RATE_LIMITED reply, then silent, so spam is not doubled"]}
+{"type":"entity","name":"DropFramesForSlowConsumer","entityType":"Decision","observations":["Drop stream frames instead of unbounded buffering or slowing the producer","Safe only because every stream has seq: client detects gap and resyncs (Lesson 05/06)"]}
+{"type":"entity","name":"WindowsEventLoopLagBaseline","entityType":"Pitfall","observations":["monitorEventLoopDelay reports ~15ms p50 on idle Windows due to timer resolution; compare against machine baseline"]}
+{"type":"entity","name":"HeartbeatBeatsSlowTerminate","entityType":"Pitfall","observations":["A client that stops reading also stops answering ping, so heartbeat usually terminates it before the 8MB limit"]}
 {"type":"relation","from":"Lesson-02","to":"Lesson-01","relationType":"builds on"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Zod-Validation","relationType":"implements"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Own-Protocol-Dispatch","relationType":"implements"}
@@ -161,3 +166,8 @@
 {"type":"relation","from":"Lesson-13","to":"Concept-SocketIO-Send-Buffer","relationType":"demonstrates"}
 {"type":"relation","from":"Lesson-13","to":"Pitfall-Windows-Pnpm-Child-Process","relationType":"handles"}
 {"type":"relation","from":"Lesson-13","to":"Pitfall-SocketIO-Recovered-Undefined","relationType":"handles"}
+{"type":"relation","from":"Lesson-14","to":"RateLimitBeforeParse","relationType":"decides"}
+{"type":"relation","from":"Lesson-14","to":"DropFramesForSlowConsumer","relationType":"decides"}
+{"type":"relation","from":"Lesson-14","to":"WindowsEventLoopLagBaseline","relationType":"discovers"}
+{"type":"relation","from":"Lesson-14","to":"HeartbeatBeatsSlowTerminate","relationType":"discovers"}
+{"type":"relation","from":"DropFramesForSlowConsumer","to":"Lesson-05","relationType":"relies on"}

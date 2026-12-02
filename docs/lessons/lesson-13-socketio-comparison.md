@@ -1,6 +1,6 @@
 # Lesson 13 — So sánh Socket.IO
 
-- **Commit:** (chờ commit)
+- **Commit:** `6c80f13`
 - **Kiến thức:** [fintech/11-production-considerations](../fintech/11-production-considerations.md) (phần Lesson 13)
 
 ## Mục tiêu

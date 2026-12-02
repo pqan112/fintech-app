@@ -3,12 +3,13 @@ import { OrderBookPanel } from '../market/OrderBookPanel';
 import { RateSelector } from '../market/RateSelector';
 import { OrdersPanel } from '../orders/OrdersPanel';
 import { ChartDebugPanel } from './ChartDebugPanel';
-import { BadFrameControls, ConnectionControls } from './ConnectionControls';
+import { AbuseControls, BadFrameControls, ConnectionControls } from './ConnectionControls';
 import { ConnectionStatus, SessionInfo } from './ConnectionStatus';
 import { DebugLog } from './DebugLog';
 import { FlushModeSelector } from './FlushModeSelector';
 import { FrequencyPanel } from './FrequencyPanel';
 import { RecoveryPanel } from './RecoveryPanel';
+import { ServerMetricsPanel } from './ServerMetricsPanel';
 import { ProfiledSection } from '../perf/ProfiledSection';
 import { TradeTape } from '../trades/TradeTape';
 import { RenderCounts, RenderTimes } from './RenderCounts';
@@ -60,8 +61,12 @@ export function ConnectionPanel() {
       <h3>Render time (Lesson 10: React Profiler, dev only)</h3>
       <RenderTimes />
 
+      <h3>Server (Lesson 14: GET /api/metrics, every 2 s)</h3>
+      <ServerMetricsPanel />
+
       <h3>Debug: send a bad frame</h3>
       <BadFrameControls />
+      <AbuseControls />
       <DebugLog />
     </section>
   );

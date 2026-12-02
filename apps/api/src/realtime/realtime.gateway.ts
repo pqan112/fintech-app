@@ -11,6 +11,8 @@ import {
 import { parseClientCommand } from '@fintech/shared';
 import type { WebSocket } from 'ws';
 import { MARKET_DATA_PROVIDER, type MarketDataProvider } from '../market/market-data-provider.js';
+import { ServerMetrics } from '../observability/server-metrics.js';
+import { POLICY_VIOLATION } from './client-connection.js';
 import { CommandHandler } from './command-handler.js';
 import { ConnectionRegistry } from './connection-registry.js';
 import { MarketEventPublisher } from './market-event-publisher.js';
@@ -42,6 +44,7 @@ export class RealtimeGateway
     private readonly commands: CommandHandler,
     @Inject(MARKET_DATA_PROVIDER) private readonly market: MarketDataProvider,
     private readonly publisher: MarketEventPublisher,
+    private readonly metrics: ServerMetrics,
   ) {}
 
   afterInit(): void {
@@ -75,11 +78,30 @@ export class RealtimeGateway
   handleFrame(@ConnectedSocket() socket: WebSocket, @MessageBody() raw: string): void {
     const connection = this.registry.get(socket);
     if (!connection) return;
+    this.metrics.frameIn();
+
+    // Lesson 14: rate limit BEFORE parsing. Parsing costs CPU; a flood should not get any.
+    const verdict = connection.rateLimit();
+    if (verdict !== 'allow') {
+      this.metrics.rateLimitedCommand();
+      if (verdict === 'reject-first') {
+        connection.send('ERROR', {
+          code: 'RATE_LIMITED',
+          message: 'too many commands: slow down or the connection will be closed',
+        });
+      } else if (verdict === 'close') {
+        this.metrics.rateLimitClose();
+        this.logger.warn(`rate limit: closing ${connection.id}`);
+        connection.close(POLICY_VIOLATION, 'rate limit exceeded');
+      }
+      return;
+    }
 
     const result = parseClientCommand(raw);
     if (!result.ok) {
       // Debug level: a public socket must not let any client flood the logs.
       this.logger.debug(`rejected frame from ${connection.id}: ${result.error.code}`);
+      this.metrics.rejectedFrame(result.error.code);
       connection.send('ERROR', result.error);
       return;
     }

@@ -11,6 +11,23 @@ packages/shared  contracts shared by web and api
 docs/            PLAN.md, lessons/ (per lesson), fintech/ (per topic)
 ```
 
+## Architecture
+
+```text
+apps/web (React + Vite)
+  components ← selectors ← Zustand stores ← rAF/throttled flush
+  StreamSync (seq, gap, RESYNC, REST snapshot) ← ConnectionManager (backoff, heartbeat) ← WsClient (zod)
+        │ WebSocket /ws                         │ REST /api (snapshot, orders, transactions, metrics)
+apps/api (NestJS)
+  ws-adapter (Origin, maxPayload) → RealtimeGateway (rate limit → zod) → CommandHandler
+  MockMarketDataProvider → MarketEventPublisher (seq + ring buffer) → ClientConnection (slow consumer)
+  OrdersService / TransactionsService → PostgreSQL (Prisma)
+  ServerMetrics: GET /api/metrics, GET /api/health, GET /api/health/ready
+packages/shared  zod contracts (WebSocket events, commands, REST responses)
+```
+
+Full review and what production would still need: [docs/fintech/11-production-considerations.md](docs/fintech/11-production-considerations.md).
+
 ## Requirements
 
 - Node >= 24, pnpm 12

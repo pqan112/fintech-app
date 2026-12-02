@@ -5,8 +5,8 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Trạng thái hiện tại
 
-- **Lesson đang làm:** — (13 xong, chờ commit)
-- **Lesson tiếp theo:** 14 — Production considerations + final review
+- **Lesson đang làm:** — (Lesson 14 xong, chờ commit; đã hết 14 lesson)
+- **Lesson tiếp theo:** — (hết roadmap; tiếp theo: PR riêng migrate app chính sang Socket.IO)
 - **Chạy app:** `pnpm db:up` (lần đầu thêm `pnpm db:seed` cho lịch sử giao dịch) (Postgres ở cổng **5433**) → `pnpm dev` → web http://localhost:5173, api http://localhost:4000/api, ws ws://localhost:4000/ws
 
 ## Roadmap
@@ -26,10 +26,34 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 | 10  | Rendering perf + selective subscriptions + virtualization      | ✅ done    | [L10](lessons/lesson-10-rendering-performance.md) · [08](fintech/08-react-external-store.md)                                     | `717bb5a` |
 | 11  | requestAnimationFrame + chart                                  | ✅ done    | [L11](lessons/lesson-11-raf-chart.md) · [09](fintech/09-request-animation-frame.md)                                              | `e2b4559` |
 | 12  | Cursor pagination + infinite scroll                            | ✅ done    | [L12](lessons/lesson-12-cursor-pagination.md) · [10](fintech/10-cursor-pagination.md)                                            | `641f95c` |
-| 13  | Socket.IO comparison                                           | 🔄 doing   | 11-production-considerations                                                                                                     |           |
-| 14  | Production considerations + final review                       | ⬜ todo    | 11-production-considerations                                                                                                     |           |
+| 13  | Socket.IO comparison                                           | ✅ done    | [L13](lessons/lesson-13-socketio-comparison.md) · [11](fintech/11-production-considerations.md)                                  | `6c80f13` |
+| 14  | Production considerations + final review                       | ✅ done    | [L14](lessons/lesson-14-production.md) · [11](fintech/11-production-considerations.md)                                           |           |
 
 ## Nhật ký
+
+### 2026-12-02 — Lesson 14
+
+**Đã làm**
+
+- Bảo vệ ở biên: Origin allowlist qua `verifyClient` (401), `maxPayload` 16 KB (1009), token bucket 40/20 lệnh/s trước parse (`ERROR RATE_LIMITED` một lần, 100 lần liên tiếp → 1008), slow consumer (bỏ frame stream > 1 MB, cắt > 8 MB).
+- Observability: `ServerMetrics` + `GET /api/metrics` (frame/byte vào ra, rejected, rate limited, origin rejected, slow dropped, event loop lag, RAM); `GET /api/health/ready` (`SELECT 1`, 1 s, 503).
+- Web: bảng Server poll 2 s, nút Spam 60/200.
+- Doc 11 phần Lesson 14: auth ticket, scaling nhiều server, review kiến trúc cuối, Prometheus. README có sơ đồ kiến trúc.
+- Test: shared 44, api 124 (+19), web 152, socketio-demo 10. Typecheck, lint pass. Chạy tay: Origin lạ 401, ready 200, client không đọc bị bỏ 497 frame.
+
+**Quyết định quan trọng**
+
+- Auth và scaling chỉ thiết kế trong doc; metrics JSON; slow consumer 1 MB / 8 MB (user đồng ý mặc định).
+- Rate limit trước parse; bỏ frame được vì đã có seq.
+
+**Câu hỏi của user trong buổi học**
+
+- (không có câu hỏi về kiến thức). User muốn đổi app chính sang Socket.IO để thấy code gọn hơn → quyết định: làm xong Lesson 14 trước, migrate trong một PR riêng.
+
+**Chưa làm / để sau**
+
+- PR migrate sang Socket.IO (giữ seq, zod, snapshot; đo số dòng trước/sau).
+- Ticket auth, Prometheus text, epoch cho seq: bài tập 11, 12 trong doc 11.
 
 ### 2026-12-02 — Lesson 13
 
@@ -400,6 +424,6 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Ôn lại nhanh trước buổi sau
 
-1. Chạy `pnpm demo:socketio` + `pnpm --filter @fintech/socketio-demo frames`, đọc tên từng frame (`0`, `40`, `430`, `42`, `2`/`3`) không nhìn doc.
-2. Đọc test "THE TRAP" trong `apps/socketio-demo/src/demo.test.ts`. Nói ba cách chặn lệnh gửi muộn và cách nào đúng nhất.
-3. Điền bảng so sánh trong [fintech/11](fintech/11-production-considerations.md) theo trí nhớ: Socket.IO thay được lesson nào, không thay được lesson nào.
+1. Vẽ lại bốn lớp bảo vệ ở biên theo thứ tự (Origin → `maxPayload` → rate limit → zod) và nói vì sao thứ tự đó.
+2. Đọc `ClientConnection.sendFrame` trong `apps/api/src/realtime/client-connection.ts`: vì sao bỏ frame stream an toàn mà bỏ frame control thì không.
+3. Trước PR Socket.IO: liệt kê file client/server nào sẽ biến mất và file nào phải giữ (dùng bảng so sánh trong [fintech/11](fintech/11-production-considerations.md)).

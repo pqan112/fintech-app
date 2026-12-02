@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { MarketSymbol } from '@fintech/shared';
 import type { WebSocket } from 'ws';
+import { ServerMetrics } from '../observability/server-metrics.js';
 import { ClientConnection } from './client-connection.js';
 
 /** All open connections. Shared by the gateway (add/remove) and publishers (who to send to). */
@@ -9,8 +10,11 @@ import { ClientConnection } from './client-connection.js';
 export class ConnectionRegistry {
   private readonly connections = new Map<WebSocket, ClientConnection>();
 
+  constructor(private readonly metrics: ServerMetrics) {}
+
   add(socket: WebSocket): ClientConnection {
-    const connection = new ClientConnection(randomUUID(), socket);
+    // Lesson 14: every connection reports sent / dropped frames to the server metrics.
+    const connection = new ClientConnection(randomUUID(), socket, this.metrics);
     this.connections.set(socket, connection);
     return connection;
   }

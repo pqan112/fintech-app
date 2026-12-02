@@ -402,6 +402,22 @@ export const realtime = {
       log('system', err instanceof Error ? err.message : String(err));
     }
   },
+  /**
+   * Lesson 14 debug: fire `count` ECHO commands in one go, like a buggy or hostile client.
+   * The server's token bucket answers ~40, refuses the rest (one ERROR RATE_LIMITED), and
+   * closes the socket with 1008 after 100 refusals in a row. The manager then reconnects.
+   */
+  spamCommands: (count: number) => {
+    if (!current) return;
+    let sent = 0;
+    try {
+      for (; sent < count; sent++)
+        current.manager.send({ type: 'ECHO', payload: { text: `spam ${sent}` } });
+    } catch {
+      // the socket closed under us (the server gave up on us): stop
+    }
+    log('out', `spam: ${sent} ECHO commands sent in one go`);
+  },
   /** Lesson 09: switch flush mode live, to compare store writes and renders per second. */
   setFlushMode: (mode: FlushMode) => {
     if (!current) return;
