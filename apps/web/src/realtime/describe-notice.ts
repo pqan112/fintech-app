@@ -1,6 +1,7 @@
 import { assertNever } from '@fintech/shared';
 import type { OrderNotice } from './order-sync';
 import type { SyncNotice } from './stream-sync';
+import type { TransactionNotice } from './transaction-sync';
 
 /** Debug-log text for recovery notices (moved out of useConnection in Lesson 07). */
 export function describeNotice(n: SyncNotice): string {
@@ -38,6 +39,23 @@ export function describeOrderNotice(n: OrderNotice): string {
       return `orders seq ${n.seq} already applied: duplicate ignored`;
     case 'snapshot-failed':
       return `orders snapshot request failed (${n.error}), retry in ${n.retryInMs} ms`;
+    default:
+      return assertNever(n);
+  }
+}
+
+export function describeTransactionNotice(n: TransactionNotice): string {
+  switch (n.kind) {
+    case 'head':
+      return n.reset
+        ? `transactions head page at seq ${n.seq} does not reach our newest row (HOLE): list reset to ${n.rows} rows`
+        : `transactions head page at seq ${n.seq}: ${n.rows} rows, ${n.added} new, ${n.duplicates} duplicates dropped → LIVE`;
+    case 'page':
+      return `transactions older page: ${n.rows} rows, ${n.added} new, ${n.duplicates} duplicates dropped${n.hasMore ? '' : ', end of history'}`;
+    case 'gap':
+      return `transactions Expected ${n.expected}, Received ${n.received}, GAP DETECTED → refetch head page`;
+    case 'fetch-failed':
+      return `transactions ${n.what} request failed (${n.error})${n.retryInMs === null ? '' : `, retry in ${n.retryInMs} ms`}`;
     default:
       return assertNever(n);
   }

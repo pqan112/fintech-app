@@ -39,6 +39,7 @@ model Order {
   createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
   events         OrderEvent[]
+  transactions   Transaction[]
 
   /// Snapshot sorts newest first by (createdAt, id): id breaks ties between equal timestamps.
   @@index([createdAt, id])
@@ -61,4 +62,30 @@ model OrderEvent {
 
   @@index([orderId])
   @@map("order_events")
+}
+
+/// Lesson 12: one row per fill. Written in the SAME database transaction as the order fill,
+/// never updated (append-only). Read page by page with a cursor (GET /api/transactions).
+model Transaction {
+  id        String    @id @default(uuid()) @db.Uuid
+  /// "transactions" stream seq (BIGSERIAL), sent with TRANSACTION_CREATED. Not the sort key of
+  /// the history: history is ordered by time, seq only detects lost WebSocket frames.
+  seq       BigInt    @unique @default(autoincrement())
+  orderId   String    @map("order_id") @db.Uuid
+  order     Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  symbol    String
+  side      OrderSide
+  price     Decimal   @db.Decimal(20, 8)
+  quantity  Decimal   @db.Decimal(20, 8)
+  /// price × quantity, exact decimal.
+  amount    Decimal   @db.Decimal(28, 8)
+  /// (3) = milliseconds. Half of the cursor: it must survive JS Date (ms) unchanged. With the
+  /// Postgres default (microseconds) the cursor would round and pages would repeat rows.
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  /// The cursor query: WHERE (created_at, id) < ($1, $2) ORDER BY created_at DESC, id DESC.
+  /// This index has exactly that order, so Postgres jumps to the cursor instead of scanning.
+  @@index([createdAt(sort: Desc), id(sort: Desc)])
+  @@index([orderId])
+  @@map("transactions")
 }

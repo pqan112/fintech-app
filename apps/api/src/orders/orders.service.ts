@@ -5,15 +5,25 @@ import {
   type Order,
   type OrdersSnapshotResponse,
   type TradeSide,
+  type Transaction,
 } from '@fintech/shared';
 import { Prisma, type Order as OrderRow } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { toTransactionDto } from '../transactions/transaction-mapper.js';
 import { toOrderDto } from './order-mapper.js';
 
 /** A committed change: the order after it, and the seq of its OrderEvent row. */
 export interface OrderChange {
   seq: number;
   order: Order;
+  /** Lesson 12: only on a fill. The execution row, with its "transactions" stream seq. */
+  transaction?: { seq: number; transaction: Transaction };
+}
+
+/** What one change wrote to the orders table, and (on a fill) how much was executed. */
+interface RowChange {
+  row: OrderRow;
+  executed?: Prisma.Decimal;
 }
 
 export interface NewOrder {
@@ -85,7 +95,7 @@ export class OrdersService {
   }
 
   createOrder(input: NewOrder): Promise<OrderChange | null> {
-    return this.commit((tx) => tx.order.create({ data: input }));
+    return this.commit(async (tx) => ({ row: await tx.order.create({ data: input }) }));
   }
 
   /** Fills up to `quantity` more (never above the order quantity). No-op on a final order. */
@@ -95,8 +105,9 @@ export class OrdersService {
       if (!row || isFinal(row)) return null;
       // Prisma.Decimal is exact decimal arithmetic: 0.1 + 0.2 is 0.3 here, unlike number.
       const remaining = row.quantity.minus(row.filledQuantity);
-      const filled = row.filledQuantity.plus(Prisma.Decimal.min(quantity, remaining));
-      return tx.order.update({
+      const executed = Prisma.Decimal.min(quantity, remaining);
+      const filled = row.filledQuantity.plus(executed);
+      const updated = await tx.order.update({
         where: { id },
         data: {
           filledQuantity: filled,
@@ -104,6 +115,7 @@ export class OrdersService {
           version: { increment: 1 },
         },
       });
+      return { row: updated, executed };
     });
   }
 
@@ -111,27 +123,48 @@ export class OrdersService {
     return this.commit(async (tx) => {
       const row = await tx.order.findUnique({ where: { id } });
       if (!row || isFinal(row)) return null;
-      return tx.order.update({
+      const updated = await tx.order.update({
         where: { id },
         data: { status: 'CANCELED', version: { increment: 1 } },
       });
+      return { row: updated };
     });
   }
 
   /**
-   * Runs one change + its OrderEvent in a transaction, then notifies. `change` returns null
-   * for "nothing to do": no event, no seq used.
+   * Runs one change + its OrderEvent (+ its Transaction on a fill) in ONE database
+   * transaction, then notifies. `change` returns null for "nothing to do": no event, no seq.
+   *
+   * Lesson 12: the fill and its transaction row commit together or not at all. There is no
+   * moment where an order shows 0.3 filled but the history lacks the fill (or the reverse).
    */
-  private commit(change: (tx: Tx) => Promise<OrderRow | null>): Promise<OrderChange | null> {
+  private commit(change: (tx: Tx) => Promise<RowChange | null>): Promise<OrderChange | null> {
     return this.serialise(async () => {
-      const result = await this.prisma.$transaction(async (tx) => {
-        const row = await change(tx);
-        if (!row) return null;
+      const result = await this.prisma.$transaction(async (tx): Promise<OrderChange | null> => {
+        const changed = await change(tx);
+        if (!changed) return null;
+        const { row, executed } = changed;
         const order = toOrderDto(row);
         const event = await tx.orderEvent.create({
           data: { orderId: row.id, type: 'ORDER_UPDATED', payload: { ...order } },
         });
-        return { seq: Number(event.seq), order };
+        if (!executed) return { seq: Number(event.seq), order };
+        // The simulator fills at the limit price. amount is exact: Decimal × Decimal.
+        const txRow = await tx.transaction.create({
+          data: {
+            orderId: row.id,
+            symbol: row.symbol,
+            side: row.side,
+            price: row.price,
+            quantity: executed,
+            amount: row.price.times(executed),
+          },
+        });
+        return {
+          seq: Number(event.seq),
+          order,
+          transaction: { seq: Number(txRow.seq), transaction: toTransactionDto(txRow) },
+        };
       });
       if (result) for (const listener of this.listeners) listener(result);
       return result;

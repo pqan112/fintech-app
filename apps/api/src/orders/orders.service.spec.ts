@@ -24,7 +24,9 @@ describe.skipIf(!url)('OrdersService (Postgres)', () => {
 
   beforeEach(async () => {
     // RESTART IDENTITY: seq starts again at 1, so tests can assert exact numbers.
-    await prisma.$executeRawUnsafe('TRUNCATE order_events, orders RESTART IDENTITY CASCADE');
+    await prisma.$executeRawUnsafe(
+      'TRUNCATE transactions, order_events, orders RESTART IDENTITY CASCADE',
+    );
     service = new OrdersService(prisma);
     published = [];
     service.onChange((change) => published.push(change));
@@ -55,6 +57,25 @@ describe.skipIf(!url)('OrdersService (Postgres)', () => {
     const full = await service.fill(created.order.id, '0.2'); // 0.1 + 0.2 must be exactly 0.3
     expect(full?.order).toMatchObject({ filledQuantity: '0.3', status: 'FILLED', version: 3 });
     expect(published.map((c) => c.seq)).toEqual([1, 2, 3]);
+  });
+
+  it('Lesson 12: a fill writes a transaction in the same commit; create/cancel do not', async () => {
+    const created = (await service.createOrder(btcBuy))!;
+    expect(created.transaction).toBeUndefined();
+    const first = (await service.fill(created.order.id, '0.1'))!;
+    const second = (await service.fill(created.order.id, '5'))!; // capped at the 0.2 left
+    expect(first.transaction).toMatchObject({
+      seq: 1,
+      transaction: {
+        orderId: created.order.id,
+        price: '90000.5',
+        quantity: '0.1',
+        amount: '9000.05',
+      },
+    });
+    expect(second.transaction).toMatchObject({ seq: 2, transaction: { quantity: '0.2' } });
+    expect(await prisma.transaction.count()).toBe(2);
+    expect(published.filter((c) => c.transaction).map((c) => c.transaction!.seq)).toEqual([1, 2]);
   });
 
   it('never fills above the quantity', async () => {

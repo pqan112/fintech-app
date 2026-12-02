@@ -137,6 +137,26 @@ body {
   box-sizing: border-box;
 }
 
+/* Lesson 12: transaction history. Row height must match ROW_HEIGHT in TransactionHistory.tsx. */
+.widget.transactions {
+  grid-column: 1 / -1;
+}
+
+.tx-row {
+  display: grid;
+  grid-template-columns: 170px 80px 50px 1fr 1fr 1fr;
+  height: 22px;
+  line-height: 22px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  font-variant-numeric: tabular-nums;
+}
+
+.tx-footer {
+  display: block;
+  text-align: center;
+}
+
 /* Lesson 11: canvas chart. Spans the whole widget grid row. */
 .widget.chart {
   grid-column: 1 / -1;

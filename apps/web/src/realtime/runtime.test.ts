@@ -40,6 +40,8 @@ function start() {
     WebSocketImpl: Fake,
     fetchMarketSnapshot: () => new Promise((resolve) => marketFetches.push(resolve)),
     fetchOrdersSnapshot: () => Promise.resolve({ seq: 0, orders: [] }),
+    fetchTransactionsPage: () =>
+      Promise.resolve({ data: [], nextCursor: null, hasMore: false, seq: 0 }),
   });
   const socket = lastSocket();
   socket.serverAccepts();

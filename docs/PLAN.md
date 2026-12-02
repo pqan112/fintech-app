@@ -5,9 +5,9 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Trạng thái hiện tại
 
-- **Lesson đang làm:** — (11 xong, chờ commit)
-- **Lesson tiếp theo:** 12 — Cursor pagination + infinite scroll
-- **Chạy app:** `pnpm db:up` (Postgres ở cổng **5433**) → `pnpm dev` → web http://localhost:5173, api http://localhost:4000/api, ws ws://localhost:4000/ws
+- **Lesson đang làm:** — (12 xong, chờ commit)
+- **Lesson tiếp theo:** 13 — Socket.IO comparison
+- **Chạy app:** `pnpm db:up` (lần đầu thêm `pnpm db:seed` cho lịch sử giao dịch) (Postgres ở cổng **5433**) → `pnpm dev` → web http://localhost:5173, api http://localhost:4000/api, ws ws://localhost:4000/ws
 
 ## Roadmap
 
@@ -24,12 +24,41 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 | 08  | Server-driven UI                                               | ✅ done              | [L08](lessons/lesson-08-server-driven-ui.md) · [06](fintech/06-dynamic-ui.md)                                                    | `50e56b6` |
 | 09  | High-frequency: batching/coalescing/throttling                 | ✅ done              | [L09](lessons/lesson-09-batching.md) · [07](fintech/07-websocket-performance.md)                                                 | `5bb9465` |
 | 10  | Rendering perf + selective subscriptions + virtualization      | ✅ done              | [L10](lessons/lesson-10-rendering-performance.md) · [08](fintech/08-react-external-store.md)                                     | `717bb5a` |
-| 11  | requestAnimationFrame + chart                                  | ✅ done (chờ commit) | [L11](lessons/lesson-11-raf-chart.md) · [09](fintech/09-request-animation-frame.md)                                              |           |
-| 12  | Cursor pagination + infinite scroll                            | ⬜ todo              | 10-cursor-pagination                                                                                                             |           |
+| 11  | requestAnimationFrame + chart                                  | ✅ done              | [L11](lessons/lesson-11-raf-chart.md) · [09](fintech/09-request-animation-frame.md)                                              | `e2b4559` |
+| 12  | Cursor pagination + infinite scroll                            | ✅ done (chờ commit) | [L12](lessons/lesson-12-cursor-pagination.md) · [10](fintech/10-cursor-pagination.md)                                            |           |
 | 13  | Socket.IO comparison                                           | ⬜ todo              | 11-production-considerations                                                                                                     |           |
 | 14  | Production considerations + final review                       | ⬜ todo              | 11-production-considerations                                                                                                     |           |
 
 ## Nhật ký
+
+### 2026-12-02 — Lesson 12
+
+**Đã làm**
+
+- Bảng `transactions` (fill), ghi trong cùng DB transaction với order fill. Stream `transactions` + `TRANSACTION_CREATED`.
+- `GET /api/transactions?limit&cursor&mode` → `{ data, nextCursor, hasMore, seq }`: keyset `(createdAt, id)`, `LIMIT n+1`, cursor base64url có validate (400). Có `mode=offset` chỉ để demo lỗi.
+- `pnpm db:seed`: khoảng 5 000 giao dịch quá khứ, có dòng trùng ms.
+- Web: `mergeNewestFirst`, `TransactionSync` (head / loadMore / live / gap / hole / mode), widget SDUI `transaction-history` (virtualized, infinite scroll, scroll anchoring, nút cursor/offset).
+- Test: shared 44 (+12), api 105 (+31, gồm 9 test pagination trên Postgres), web 152 (+19). Typecheck, lint, build pass. Smoke: đi hết 5 108 dòng không trùng trong lúc vẫn ghi. Widget **chưa** được xem trong trình duyệt thật.
+
+**Quyết định quan trọng**
+
+- Có `mode=offset` + toggle UI để thấy lỗi trùng dòng. Seed chạy tay. Có virtualization (user chọn).
+- Head page merge, không replace (giữ các trang đã cuộn). Hole (head page không nối với danh sách) thì reset.
+- Infinite scroll theo index dòng cuối của virtualizer, không dùng IntersectionObserver.
+- `Timestamptz(3)` để cursor giữ nguyên độ chính xác qua JS. Cursor opaque nhưng validate chặt.
+- Response có thêm `seq`, để biết live event nào đã nằm trong trang.
+
+**Câu hỏi của user trong buổi học**
+
+- (không có)
+
+**Chưa làm / để sau**
+
+- Lấp hole bằng cách tải phần ở giữa thay vì reset (bài tập 6 doc 10).
+- Filter theo symbol, `prevCursor`, cursor có ký HMAC (bài tập 4, 5, 8).
+- Query `OR` của Prisma chưa được kiểm bằng `EXPLAIN` (bài tập 3).
+- Seed sau khi đã có dữ liệu live thì seq không theo thời gian (vô hại, ghi trong lesson doc).
 
 ### 2026-12-02 — Lesson 11
 
@@ -347,6 +376,6 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Ôn lại nhanh trước buổi sau
 
-1. Mở app ở rate 1 rồi 1000. Ghi Draws/s / Skipped/s khi bật và tắt "skip clean frames" (bài tập 1 trong [fintech/09](fintech/09-request-animation-frame.md)).
-2. Đọc `startRenderLoop` (`apps/web/src/chart/render-loop.ts`) và `isDirty` trong `ChartWidget.tsx`. Giải thích vì sao 1000 trade giữa hai frame chỉ tốn một lần vẽ.
-3. Trả lời câu interview 4, 8, 9 trong doc 09 mà không nhìn doc.
+1. Vẽ lại ví dụ "3 fill mới giữa page 1 và page 2" cho offset và cho cursor. Đối chiếu với test `offset (the bug…)` trong `apps/api/src/transactions/transactions.service.spec.ts`.
+2. Đọc `applyHead` trong `apps/web/src/realtime/transaction-sync.ts`. Giải thích khi nào merge, khi nào reset (hole), và vì sao không replace như `OrderSync`.
+3. Trả lời câu interview 2, 7, 11 trong [fintech/10](fintech/10-cursor-pagination.md) mà không nhìn doc.

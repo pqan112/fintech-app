@@ -49,6 +49,8 @@ export const WidgetSchema = z.discriminatedUnion('component', [
     z.strictObject({ symbol: MarketSymbolSchema, limit: z.number().int().min(1).max(20) }),
   ),
   widget('chart', z.strictObject({ symbol: MarketSymbolSchema })),
+  /** Lesson 12: transaction history (all symbols), infinite scroll. Height in rows. */
+  widget('transaction-history', z.strictObject({ visibleRows: z.number().int().min(5).max(30) })),
 ]);
 
 export type Widget = z.infer<typeof WidgetSchema>;

@@ -1,6 +1,6 @@
 # Lesson 11 — requestAnimationFrame + chart Canvas kiểu TradingView
 
-- **Commit:** (chờ commit)
+- **Commit:** `e2b4559`
 - **Kiến thức:** [fintech/09-request-animation-frame](../fintech/09-request-animation-frame.md)
 
 ## Mục tiêu

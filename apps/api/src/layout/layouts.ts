@@ -25,6 +25,7 @@ const DEFAULT_WIDGETS: Widget[] = [
   { id: 'btc-chart', component: 'chart', props: { symbol: 'BTCUSDT' } },
   { id: 'btc-book', component: 'order-book', props: { symbol: 'BTCUSDT', depth: 5 } },
   { id: 'btc-trades', component: 'trade-table', props: { symbol: 'BTCUSDT', limit: 10 } },
+  { id: 'tx-history', component: 'transaction-history', props: { visibleRows: 14 } },
 ];
 
 const COMPACT_WIDGETS: Widget[] = [

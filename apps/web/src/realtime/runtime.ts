@@ -1,13 +1,16 @@
 import {
   assertNever,
   isOrderStreamEvent,
+  isTransactionStreamEvent,
   type MarketRate,
+  type PaginationMode,
   type MarketSymbol,
   type ServerEvent,
 } from '@fintech/shared';
 import { fetchMarketSnapshot } from '../api/market';
 import { candleSeries } from '../chart/candle-series';
 import { fetchOrdersSnapshot } from '../api/orders';
+import { fetchTransactionsPage } from '../api/transactions';
 import {
   connectionActions,
   useConnectionStore,
@@ -17,6 +20,7 @@ import { marketActions } from '../store/market-store';
 import { metrics } from '../store/metrics-store';
 import { ordersActions } from '../store/orders-store';
 import { TAPE_LIMIT, tapeActions } from '../store/trade-tape-store';
+import { transactionsActions } from '../store/transactions-store';
 import {
   ConnectionManager,
   INITIAL_SNAPSHOT,
@@ -24,7 +28,7 @@ import {
   type ConnectionManagerOptions,
   type ConnectionState,
 } from './connection-manager';
-import { describeNotice, describeOrderNotice } from './describe-notice';
+import { describeNotice, describeOrderNotice, describeTransactionNotice } from './describe-notice';
 import { DELAY_FAULT, DROP_FAULT, FaultInjector, NO_FAULTS } from './fault-injector';
 import {
   browserFrameApi,
@@ -37,6 +41,7 @@ import { startFrameCounter } from './fps-meter';
 import { MarketBatcher, type AddResult } from './market-batcher';
 import { OrderSync, type FetchOrdersSnapshot } from './order-sync';
 import { StreamSync, type FetchMarketSnapshot } from './stream-sync';
+import { TransactionSync, type FetchTransactionsPage } from './transaction-sync';
 import { WsClient, type WebSocketConstructor } from './ws-client';
 import { wsUrl } from './ws-url';
 
@@ -61,6 +66,7 @@ export interface RealtimeDeps {
   WebSocketImpl?: WebSocketConstructor;
   fetchMarketSnapshot?: FetchMarketSnapshot;
   fetchOrdersSnapshot?: FetchOrdersSnapshot;
+  fetchTransactionsPage?: FetchTransactionsPage;
   managerOptions?: ConnectionManagerOptions;
   /** Lesson 09: requestAnimationFrame, replaced by a hand-driven one in tests. */
   frames?: FrameApi;
@@ -72,6 +78,7 @@ interface Runtime {
   injector: FaultInjector;
   batcher: MarketBatcher;
   frames: FrameApi;
+  transactionSync: TransactionSync;
   dispose: () => void;
 }
 
@@ -109,6 +116,7 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
   current?.dispose();
   marketActions.reset();
   ordersActions.reset();
+  transactionsActions.reset();
   tapeActions.reset();
   candleSeries.reset();
   connectionActions.reset();
@@ -125,6 +133,8 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
   );
   // Lesson 06: orders = REST snapshot + ORDER_UPDATED events.
   const orderSync = new OrderSync(deps.fetchOrdersSnapshot ?? fetchOrdersSnapshot);
+  // Lesson 12: transaction history = REST pages (cursor) + TRANSACTION_CREATED events.
+  const transactionSync = new TransactionSync(deps.fetchTransactionsPage ?? fetchTransactionsPage);
   // Lesson 09: market data is batched; orders and control frames are rare and go straight in.
   const frames = deps.frames ?? browserFrameApi();
   const flushMode = deps.flushMode ?? DEFAULT_FLUSH_MODE;
@@ -147,6 +157,7 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
 
   const injector = new FaultInjector((event) => {
     if (isOrderStreamEvent(event)) orderSync.handle(event);
+    else if (isTransactionStreamEvent(event)) transactionSync.handle(event);
     else streamSync.handle(event);
   });
 
@@ -167,6 +178,7 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
       // Held frames and RESYNC requests died with the socket. lastSeq is kept on purpose.
       streamSync.connectionLost();
       orderSync.connectionLost();
+      transactionSync.connectionLost();
     }
     log(
       'system',
@@ -183,6 +195,7 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
       metrics.publish({
         sync: streamSync.getStats(),
         orders: orderSync.getStats(),
+        transactions: transactionSync.getStats(),
         faults: injector.getStats(),
       }),
     STATS_INTERVAL_MS,
@@ -207,6 +220,13 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
     ),
   );
   const offOrders = orderSync.onChange(ordersActions.setOrders);
+  const offTransactionNotice = transactionSync.onNotice((notice) =>
+    log(
+      notice.kind === 'gap' || notice.kind === 'fetch-failed' ? 'error' : 'system',
+      describeTransactionNotice(notice),
+    ),
+  );
+  const offTransactions = transactionSync.onChange(transactionsActions.setView);
   const offSnapshot = streamSync.onSnapshot((snapshot) => {
     // The pending batch holds frames OLDER than this snapshot. Write them first: flushed
     // after, they would overwrite the snapshot with stale prices.
@@ -226,6 +246,8 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
         // Lesson 06: the orders stream flows from now on, so a snapshot fetched now
         // cannot miss a change: anything after it arrives as ORDER_UPDATED.
         orderSync.start();
+        // Lesson 12: same reasoning for the newest transactions page.
+        transactionSync.start();
         log('in', `#${event.seq} WELCOME ${event.payload.clientId}`);
         break;
       case 'SERVER_TIME':
@@ -275,6 +297,9 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
       case 'ORDER_UPDATED':
         // Never reaches this listener: routed to OrderSync before StreamSync.
         break;
+      case 'TRANSACTION_CREATED':
+        // Never reaches this listener: routed to TransactionSync before StreamSync.
+        break;
       case 'REPLAY_COMPLETE':
         // Logged by StreamSync's notice (it knows whether the reply was current).
         break;
@@ -304,6 +329,7 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
     injector,
     batcher,
     frames,
+    transactionSync,
     // dispose() clears the retry/heartbeat timers too: a timer left behind would reconnect
     // a socket for a page that no longer shows it.
     dispose: () => {
@@ -316,11 +342,14 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
       offNotice();
       offOrderNotice();
       offOrders();
+      offTransactionNotice();
+      offTransactions();
       offSnapshot();
       offEvent();
       offInvalid();
       streamSync.dispose();
       orderSync.dispose();
+      transactionSync.dispose();
       injector.dispose();
       manager.dispose();
       connectionActions.patch({ connection: INITIAL_SNAPSHOT, subscriptions: [] });
@@ -379,6 +408,15 @@ export const realtime = {
     current.batcher.setSchedule(createSchedule(mode, current.frames));
     connectionActions.patch({ flushMode: mode });
     log('system', `flush mode: ${mode}`);
+  },
+  /** Lesson 12: infinite scroll asks for the next older page (no-op if one is in flight). */
+  loadMoreTransactions: () => current?.transactionSync.loadMore(),
+  retryTransactions: () => current?.transactionSync.retry(),
+  /** Lesson 12 debug: cursor vs offset pagination. The list restarts from the newest page. */
+  setTransactionsMode: (mode: PaginationMode) => {
+    if (!current) return;
+    current.transactionSync.setMode(mode);
+    log('system', `transactions pagination: ${mode}`);
   },
   toggleFault: (kind: keyof FaultToggles) => {
     if (!current) return;

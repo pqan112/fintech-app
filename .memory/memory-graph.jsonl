@@ -67,6 +67,13 @@
 {"type":"entity","name":"Decision-Chart-Input-In-Ref","entityType":"Decision","observations":["Mouse/wheel/drag write to a ref + uiVersion; setState only on filter change or when follow-live flips","Why: mousemove up to 120/s must not re-render React; loop redraws at most once per frame"]}
 {"type":"entity","name":"Pitfall-Passive-Wheel-Listener","entityType":"Pitfall","observations":["React onWheel is passive, preventDefault is ignored; use addEventListener(\"wheel\", fn, { passive: false }) for zoom"]}
 {"type":"entity","name":"Pitfall-Canvas-DPR-Blur","entityType":"Pitfall","observations":["Canvas backing store must be cssSize x devicePixelRatio and ctx.setTransform(dpr,...), else blurry on Retina; set width only on resize (it clears the canvas)"]}
+{"type":"entity","name":"Lesson-12","entityType":"Lesson","observations":["Transaction history: GET /api/transactions keyset cursor (createdAt,id), LIMIT n+1, {data,nextCursor,hasMore,seq}; TRANSACTION_CREATED on stream \"transactions\"","Fill writes Transaction row in the same DB transaction as order + order_events (OrdersService.commit)","Web: mergeNewestFirst (dedupe id, insert by key), TransactionSync (head/loadMore/live/gap/hole/mode), virtualized TransactionHistory with infinite scroll + scroll anchoring","mode=offset kept as a demo of duplicate rows; pnpm db:seed (~5000 rows, manual)","Tests: shared 44, api 105, web 152. Not viewed in a real browser in-session. Completed 2026-12-02"]}
+{"type":"entity","name":"Decision-Head-Page-Merge-Not-Replace","entityType":"Decision","observations":["Transaction head page (reconnect/gap) is merged into the list, unlike the orders snapshot which replaces","Why: replace would drop the older pages the user already scrolled to","Exception: hole (head page oldest row newer than our newest, hasMore) -> reset list"]}
+{"type":"entity","name":"Decision-Opaque-Validated-Cursor","entityType":"Decision","observations":["Cursor = base64url JSON {t,id} or {o}; client never parses it; server validates (UUID, ISO round-trip) -> 400","Why: server can change cursor content without breaking clients; garbage cursor must never silently return page 1"]}
+{"type":"entity","name":"Decision-Virtual-Index-Infinite-Scroll","entityType":"Decision","observations":["Infinite scroll triggers on virtualizer last index >= rows - 20, not IntersectionObserver","Why: in a virtualized list a sentinel element only exists once visible; the virtualizer already knows the visible range (user chose virtualization in L12)"]}
+{"type":"entity","name":"Pitfall-Cursor-Timestamp-Precision","entityType":"Pitfall","observations":["Postgres timestamptz defaults to microseconds, JS Date has ms: cursor rounds and pages skip/repeat rows","Fix: @db.Timestamptz(3) for created_at"]}
+{"type":"entity","name":"Pitfall-Sort-Key-Without-Tiebreaker","entityType":"Pitfall","observations":["Sorting/cursoring by createdAt alone loses or repeats rows sharing a millisecond; id tie-breaker required; seed creates ~10% ties to exercise it"]}
+{"type":"entity","name":"Pitfall-Importing-Test-File-Helper","entityType":"Pitfall","observations":["Importing a helper from another *.test.ts file re-runs that file's tests; put helpers in realtime/testing/"]}
 {"type":"relation","from":"Lesson-02","to":"Lesson-01","relationType":"builds on"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Zod-Validation","relationType":"implements"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Own-Protocol-Dispatch","relationType":"implements"}
@@ -137,3 +144,10 @@
 {"type":"relation","from":"Lesson-11","to":"Decision-Chart-Input-In-Ref","relationType":"implements"}
 {"type":"relation","from":"Lesson-11","to":"Pitfall-Passive-Wheel-Listener","relationType":"handles"}
 {"type":"relation","from":"Lesson-11","to":"Pitfall-Canvas-DPR-Blur","relationType":"handles"}
+{"type":"relation","from":"Lesson-12","to":"Lesson-11","relationType":"builds on"}
+{"type":"relation","from":"Lesson-12","to":"Decision-Head-Page-Merge-Not-Replace","relationType":"implements"}
+{"type":"relation","from":"Lesson-12","to":"Decision-Opaque-Validated-Cursor","relationType":"implements"}
+{"type":"relation","from":"Lesson-12","to":"Decision-Virtual-Index-Infinite-Scroll","relationType":"implements"}
+{"type":"relation","from":"Lesson-12","to":"Pitfall-Cursor-Timestamp-Precision","relationType":"handles"}
+{"type":"relation","from":"Lesson-12","to":"Pitfall-Sort-Key-Without-Tiebreaker","relationType":"handles"}
+{"type":"relation","from":"Lesson-12","to":"Pitfall-Importing-Test-File-Helper","relationType":"handles"}

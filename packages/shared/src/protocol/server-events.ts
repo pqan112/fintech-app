@@ -8,7 +8,13 @@ import {
   TradeSideSchema,
 } from './primitives.js';
 import { OrderSchema } from './order.js';
-import { ControlStreamSchema, MarketStreamSchema, OrdersStreamSchema } from './streams.js';
+import {
+  ControlStreamSchema,
+  MarketStreamSchema,
+  OrdersStreamSchema,
+  TransactionsStreamSchema,
+} from './streams.js';
+import { TransactionSchema } from './transaction.js';
 
 /**
  * Server → client events. Every frame has the same envelope:
@@ -50,6 +56,10 @@ const marketEvent = <const T extends string, P extends z.ZodType>(type: T, paylo
 /** Lesson 06: order changes. seq = OrderEvent.seq from Postgres. */
 const ordersEvent = <const T extends string, P extends z.ZodType>(type: T, payload: P) =>
   serverEvent(type, OrdersStreamSchema, payload);
+
+/** Lesson 12: new transactions (fills). seq = transactions.seq from Postgres. */
+const transactionsEvent = <const T extends string, P extends z.ZodType>(type: T, payload: P) =>
+  serverEvent(type, TransactionsStreamSchema, payload);
 
 export const ErrorCodeSchema = z.enum(['INVALID_JSON', 'INVALID_MESSAGE', 'UNSUPPORTED_TYPE']);
 
@@ -157,6 +167,11 @@ export const ServerEventSchema = z.discriminatedUnion('type', [
    * applying it is "replace the row by id": idempotent.
    */
   ordersEvent('ORDER_UPDATED', OrderSchema),
+  /**
+   * Lesson 12: a fill happened. Immutable and identified by id: receiving it twice (live +
+   * inside a REST page) must show it once. The client dedupes by id.
+   */
+  transactionsEvent('TRANSACTION_CREATED', TransactionSchema),
   controlEvent(
     'SIMULATOR_STATUS',
     z.object({
@@ -190,8 +205,13 @@ export type ReplayUnavailable = ServerEventPayload<'REPLAY_UNAVAILABLE'>;
 export type MarketStreamEvent = Extract<ServerEvent, { stream: `market:${string}` }>;
 /** Lesson 06: order changes, seq from Postgres. */
 export type OrderStreamEvent = Extract<ServerEvent, { stream: 'orders' }>;
+/** Lesson 12: new transactions, seq from Postgres. */
+export type TransactionStreamEvent = Extract<ServerEvent, { stream: 'transactions' }>;
 /** Everything else: per-connection seq on the "control" stream. */
-export type ControlEvent = Exclude<ServerEvent, MarketStreamEvent | OrderStreamEvent>;
+export type ControlEvent = Exclude<
+  ServerEvent,
+  MarketStreamEvent | OrderStreamEvent | TransactionStreamEvent
+>;
 export type ControlEventType = ControlEvent['type'];
 
 export function isMarketStreamEvent(event: ServerEvent): event is MarketStreamEvent {
@@ -200,6 +220,10 @@ export function isMarketStreamEvent(event: ServerEvent): event is MarketStreamEv
 
 export function isOrderStreamEvent(event: ServerEvent): event is OrderStreamEvent {
   return event.stream === 'orders';
+}
+
+export function isTransactionStreamEvent(event: ServerEvent): event is TransactionStreamEvent {
+  return event.stream === 'transactions';
 }
 
 export const SERVER_EVENT_TYPES: readonly ServerEventType[] = ServerEventSchema.options.map(

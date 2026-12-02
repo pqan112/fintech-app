@@ -10,7 +10,13 @@ const btcCard = {
 
 describe('parseLayout (Lesson 08)', () => {
   it('lists every registry component', () => {
-    expect(WIDGET_COMPONENTS).toEqual(['metric-card', 'order-book', 'trade-table', 'chart']);
+    expect(WIDGET_COMPONENTS).toEqual([
+      'metric-card',
+      'order-book',
+      'trade-table',
+      'chart',
+      'transaction-history',
+    ]);
   });
 
   it('accepts a valid layout and keeps the order of widgets', () => {

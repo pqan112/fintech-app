@@ -4,6 +4,7 @@ import { ChartWidget } from './widgets/ChartWidget';
 import { MetricCard } from './widgets/MetricCard';
 import { OrderBookWidget } from './widgets/OrderBookWidget';
 import { TradeTable } from './widgets/TradeTable';
+import { TransactionHistory } from './widgets/TransactionHistory';
 
 /**
  * Lesson 08: the registry. Component NAME (from the server) → component CODE (shipped with
@@ -17,6 +18,7 @@ const registry: Registry = {
   'order-book': OrderBookWidget,
   'trade-table': TradeTable,
   chart: ChartWidget,
+  'transaction-history': TransactionHistory,
 };
 
 /**

@@ -25,5 +25,7 @@ import { OrdersService } from './orders.service.js';
       inject: [OrdersService, MARKET_DATA_PROVIDER],
     },
   ],
+  // Lesson 12: TransactionsModule listens to fills.
+  exports: [OrdersService],
 })
 export class OrdersModule {}

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import type { FaultStats } from '../realtime/fault-injector';
 import type { OrderSyncStats } from '../realtime/order-sync';
 import type { SyncStats } from '../realtime/stream-sync';
+import type { TransactionSyncStats } from '../realtime/transaction-sync';
 import { createExternalStore, useExternalStore } from './external-store';
 
 /** Lesson 10: render time of one <Profiler> region, measured by React (dev only). */
@@ -68,6 +69,8 @@ export interface MetricsSnapshot {
   /** Lesson 05/06 counters, copied from StreamSync / OrderSync / FaultInjector. */
   sync: SyncStats | null;
   orders: OrderSyncStats | null;
+  /** Lesson 12. */
+  transactions: TransactionSyncStats | null;
   faults: FaultStats;
   /** Render frequency, per component name. */
   renders: Record<string, RenderStat>;
@@ -98,6 +101,7 @@ export const INITIAL_METRICS: MetricsSnapshot = {
   msgPerSec: 0,
   sync: null,
   orders: null,
+  transactions: null,
   faults: { dropped: 0, delayed: 0 },
   renders: {},
   renderTime: {},
@@ -121,6 +125,7 @@ function roll(counter: RateCounter): void {
 export interface PublishedStats {
   sync: SyncStats;
   orders: OrderSyncStats;
+  transactions: TransactionSyncStats;
   faults: FaultStats;
 }
 
@@ -257,6 +262,7 @@ export function createMetrics() {
         },
         sync: stats ? stats.sync : prev.sync,
         orders: stats ? stats.orders : prev.orders,
+        transactions: stats ? stats.transactions : prev.transactions,
         faults: stats ? stats.faults : prev.faults,
         renders: renderStats,
         renderTime,

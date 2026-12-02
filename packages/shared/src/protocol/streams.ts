@@ -14,16 +14,22 @@ import { MarketSymbolSchema } from './primitives.js';
  *                      Postgres sequence written in the same transaction as the order change,
  *                      so it survives a server restart. No replay buffer: a gap = new REST snapshot.
  *
+ *   "transactions"     Lesson 12. One stream for all transactions (fills). Its seq is
+ *                      transactions.seq, a Postgres sequence written in the same transaction as
+ *                      the fill. A gap = refetch the newest REST page and merge it.
+ *
  * Different streams, different counters: comparing a control seq with a market seq means nothing.
  */
 export const ControlStreamSchema = z.literal('control');
 export const MarketStreamSchema = z.templateLiteral(['market:', MarketSymbolSchema]);
 export const OrdersStreamSchema = z.literal('orders');
+export const TransactionsStreamSchema = z.literal('transactions');
 
 export type ControlStream = z.infer<typeof ControlStreamSchema>;
 export type MarketStream = z.infer<typeof MarketStreamSchema>;
 export type OrdersStream = z.infer<typeof OrdersStreamSchema>;
-export type StreamId = ControlStream | MarketStream | OrdersStream;
+export type TransactionsStream = z.infer<typeof TransactionsStreamSchema>;
+export type StreamId = ControlStream | MarketStream | OrdersStream | TransactionsStream;
 
 export function marketStream(symbol: MarketSymbol): MarketStream {
   return `market:${symbol}`;
