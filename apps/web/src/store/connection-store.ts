@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { MarketRate, MarketSymbol } from '@fintech/shared';
 import { INITIAL_SNAPSHOT, type ConnectionSnapshot } from '../realtime/connection-manager';
+import { DEFAULT_FLUSH_MODE, type FlushMode } from '../realtime/flush-scheduler';
 
 export interface LogEntry {
   id: number;
@@ -24,6 +25,8 @@ export interface ConnectionStoreState {
   subscriptions: MarketSymbol[];
   rate: MarketRate | null;
   faults: FaultToggles;
+  /** Lesson 09: when market batches are written to the store. */
+  flushMode: FlushMode;
   log: LogEntry[];
 }
 
@@ -37,6 +40,7 @@ const INITIAL: ConnectionStoreState = {
   subscriptions: [],
   rate: null,
   faults: { drop: false, delay: false },
+  flushMode: DEFAULT_FLUSH_MODE,
   log: [],
 };
 

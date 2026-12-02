@@ -5,8 +5,8 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Trạng thái hiện tại
 
-- **Lesson đang làm:** — (08 xong, chờ commit)
-- **Lesson tiếp theo:** 09 — High-frequency: batching/coalescing/throttling
+- **Lesson đang làm:** — (09 xong, chờ commit)
+- **Lesson tiếp theo:** 10 — Rendering perf + selective subscriptions + virtualization
 - **Chạy app:** `pnpm db:up` (Postgres ở cổng **5433**) → `pnpm dev` → web http://localhost:5173, api http://localhost:4000/api, ws ws://localhost:4000/ws
 
 ## Roadmap
@@ -21,8 +21,8 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 | 05  | Sequence numbers + gap detection + replay                      | ✅ done              | [L05](lessons/lesson-05-sequence-replay.md) · [04](fintech/04-sequence-and-replay.md)                                            | `e3abd55` |
 | 06  | REST snapshot + WS incremental (Postgres + Prisma)             | ✅ done              | [L06](lessons/lesson-06-rest-snapshot.md) · [05](fintech/05-rest-websocket-sync.md)                                              | `ff1168e` |
 | 07  | Zustand + external store + useSyncExternalStore                | ✅ done              | [L07](lessons/lesson-07-external-store.md) · [08](fintech/08-react-external-store.md)                                            | `61d4630` |
-| 08  | Server-driven UI                                               | ✅ done (chờ commit) | [L08](lessons/lesson-08-server-driven-ui.md) · [06](fintech/06-dynamic-ui.md)                                                    |           |
-| 09  | High-frequency: batching/coalescing/throttling                 | ⬜ todo              | 07-websocket-performance                                                                                                         |           |
+| 08  | Server-driven UI                                               | ✅ done              | [L08](lessons/lesson-08-server-driven-ui.md) · [06](fintech/06-dynamic-ui.md)                                                    | `50e56b6` |
+| 09  | High-frequency: batching/coalescing/throttling                 | ✅ done (chờ commit) | [L09](lessons/lesson-09-batching.md) · [07](fintech/07-websocket-performance.md)                                                 |           |
 | 10  | Rendering perf + selective subscriptions + virtualization      | ⬜ todo              | 08-react-external-store                                                                                                          |           |
 | 11  | requestAnimationFrame + chart                                  | ⬜ todo              | 09-request-animation-frame                                                                                                       |           |
 | 12  | Cursor pagination + infinite scroll                            | ⬜ todo              | 10-cursor-pagination                                                                                                             |           |
@@ -30,6 +30,32 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 | 14  | Production considerations + final review                       | ⬜ todo              | 11-production-considerations                                                                                                     |           |
 
 ## Nhật ký
+
+### 2026-12-02 — Lesson 09
+
+**Đã làm**
+
+- Web: `flush-scheduler.ts` (immediate / frame / 100ms / 500ms), `MarketBatcher` (coalesce quote/book, batch trade, có giới hạn), `fps-meter.ts`, `applyBatch` (một `setState` mỗi lô), metrics bốn tần số (`perSec` / `totals`), `flushMode` trong connection store.
+- `runtime.ts`: market event qua batcher, `flushNow()` trước REST snapshot, `realtime.setFlushMode`.
+- UI: mục "Pipeline: four frequencies" (`FlushModeSelector`, `FrequencyPanel`).
+- Test: shared 32, api 74, web 101 (+18). Typecheck, lint, build pass. Đã chứng minh test snapshot bắt lỗi (bỏ `flushNow` thì fail). Bảng bốn tần số **chưa** được xem trong trình duyệt thật.
+
+**Quyết định quan trọng**
+
+- Mặc định flush theo rAF. Giữ `immediate` để so sánh. Trade tối đa 20/symbol mỗi lô (user đồng ý cả ba mặc định).
+- Coalesce trạng thái (quote, book), batch sự kiện (trade). Gộp nằm sau StreamSync.
+- Flush lô trước khi áp snapshot, không bỏ lô (snapshot không chứa trade).
+- Throttle, không debounce. Chỉ market data qua batcher.
+
+**Câu hỏi của user trong buổi học**
+
+- (không có)
+
+**Chưa làm / để sau**
+
+- `marketActions.applyPrice` / `applyTrade` / `applyBook` giờ chỉ còn dùng trong test. Giữ lại vì là API store đơn giản. Có thể xoá ở Lesson 10.
+- `memo`, đo chi phí mỗi render, virtualization (Lesson 10). Chart rAF (Lesson 11).
+- DebugLog vẫn ghi từng dòng (tần số thấp, chưa cần throttle).
 
 ### 2026-12-02 — Lesson 08
 
@@ -264,6 +290,6 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Ôn lại nhanh trước buổi sau
 
-1. Bấm variant **broken**. Với từng ô đỏ, chỉ ra dòng nào trong `packages/shared/src/rest/layout.ts` đã từ chối nó ([fintech/06](fintech/06-dynamic-ui.md), "Hai mức lỗi").
-2. Đọc `apps/web/src/features/sdui/registry.tsx`. Giải thích vì sao cần cast và vì sao cast đó an toàn.
-3. Làm bài tập 1 và 3 trong doc 06. Trả lời câu interview 2, 4, 5 mà không nhìn doc.
+1. Ở 1000 msg/s, đổi `immediate` ↔ `per frame`. Đọc bốn tần số và giải thích từng cột ([fintech/07](fintech/07-websocket-performance.md), "Lesson 09: bốn tần số").
+2. Đọc `MarketBatcher.add` / `flush` trong `apps/web/src/realtime/market-batcher.ts`. Trả lời: vì sao trade không coalesce? Vì sao lô có giới hạn?
+3. Làm bài tập 10 (xoá `flushNow`) trong doc 07. Trả lời câu interview 7, 9, 10 mà không nhìn doc.

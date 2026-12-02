@@ -42,6 +42,31 @@ describe('metrics store (Lesson 07)', () => {
     expect(m.store.getSnapshot().renders.Row).toEqual({ total: 3, perSec: 2 });
   });
 
+  it('tracks the four frequencies per second (Lesson 09)', () => {
+    const m = createMetrics();
+    for (let i = 0; i < 1000; i++) m.countFrame();
+    for (let i = 0; i < 1000; i++) m.countProcessed();
+    for (let i = 0; i < 940; i++) m.countCoalesced();
+    for (let i = 0; i < 60; i++) m.countStateUpdate();
+    for (let i = 0; i < 60; i++) m.countAnimationFrame();
+    m.countRender('A');
+    m.countRender('B');
+    m.countRender('B');
+    m.rollSecond();
+    m.countStateUpdate(); // next second: not in perSec yet
+    m.publish(null);
+    expect(m.store.getSnapshot().perSec).toEqual({
+      network: 1000,
+      processed: 1000,
+      coalesced: 940,
+      trimmed: 0,
+      stateUpdates: 60,
+      renders: 3,
+      fps: 60,
+    });
+    expect(m.store.getSnapshot().totals.stateUpdates).toBe(61);
+  });
+
   it('keeps the last published stats when publish(null) is called', () => {
     const m = createMetrics();
     m.publish(stats as never);

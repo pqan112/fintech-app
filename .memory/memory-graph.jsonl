@@ -49,6 +49,12 @@
 {"type":"entity","name":"Decision-Strict-Widget-Props","entityType":"Decision","observations":["Widget props use z.strictObject (unknown keys rejected) unlike server events (z.object, lenient). Why: a prop the client does not understand means it cannot draw what server meant; keys like html/onClick are red flags. Cost: server needs client-version awareness to add props"]}
 {"type":"entity","name":"Decision-Layout-Over-REST","entityType":"Decision","observations":["Layout is slow-changing config fetched once over REST; widget data still comes from WS store. Layouts are TS constants in api (no DB), typed Widget[] except the deliberately broken variant"]}
 {"type":"entity","name":"Pitfall-TS-Override-Class-Component","entityType":"Pitfall","observations":["noImplicitOverride: React class components (error boundary) need override on state, render, componentDidCatch (TS4114)"]}
+{"type":"entity","name":"Lesson-09","entityType":"Lesson","observations":["MarketBatcher between StreamSync and market-store: coalesce quotes/books per symbol, batch trades in order (max 20/symbol per batch, oldest trimmed)","Flush modes immediate | frame (rAF, default) | 100ms | 500ms via flush-scheduler.ts; applyBatch = one setState per flush","Metrics perSec/totals for four frequencies (network, processed, coalesced, trimmed, stateUpdates, renders, fps); FrequencyPanel + FlushModeSelector","Tests: shared 32, api 74, web 101. Completed 2026-12-02"]}
+{"type":"entity","name":"Decision-Coalesce-State-Batch-Events","entityType":"Decision","observations":["Quotes and order-book snapshots are state: latest wins (coalesce). Trades are events: kept in order (batch), never merged. Why: merging trades loses real transactions/volume"]}
+{"type":"entity","name":"Decision-Flush-On-Animation-Frame","entityType":"Decision","observations":["Default flush on requestAnimationFrame: store writes match what the screen can draw (~60/s). Throttle (100/500 ms) not debounce: a market is never quiet. Batch is bounded so a hidden tab (rAF paused) cannot grow memory"]}
+{"type":"entity","name":"Decision-Flush-Before-Snapshot","entityType":"Decision","observations":["Before applying a REST snapshot, flush the pending batch: it holds frames older than the snapshot that would otherwise overwrite it. Flush rather than discard because the snapshot carries no trades"]}
+{"type":"entity","name":"Pitfall-Unbounded-Batch-Hidden-Tab","entityType":"Pitfall","observations":["rAF stops in hidden tabs; any per-message array in the batch grows forever. First MarketBatcher kept trimmed trades in an order array. Fixed with one bounded trades array + per-symbol counts"]}
+{"type":"entity","name":"Pitfall-Helper-Exported-From-Test-File","entityType":"Pitfall","observations":["Importing a helper from a .test.ts file also registers and runs that file's tests. Put shared test helpers under realtime/testing/"]}
 {"type":"relation","from":"Lesson-02","to":"Lesson-01","relationType":"builds on"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Zod-Validation","relationType":"implements"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Own-Protocol-Dispatch","relationType":"implements"}
@@ -101,3 +107,9 @@
 {"type":"relation","from":"Lesson-08","to":"Decision-Strict-Widget-Props","relationType":"implements"}
 {"type":"relation","from":"Lesson-08","to":"Decision-Layout-Over-REST","relationType":"implements"}
 {"type":"relation","from":"Lesson-08","to":"Pitfall-TS-Override-Class-Component","relationType":"handles"}
+{"type":"relation","from":"Lesson-09","to":"Lesson-08","relationType":"builds on"}
+{"type":"relation","from":"Lesson-09","to":"Decision-Coalesce-State-Batch-Events","relationType":"implements"}
+{"type":"relation","from":"Lesson-09","to":"Decision-Flush-On-Animation-Frame","relationType":"implements"}
+{"type":"relation","from":"Lesson-09","to":"Decision-Flush-Before-Snapshot","relationType":"implements"}
+{"type":"relation","from":"Lesson-09","to":"Pitfall-Unbounded-Batch-Hidden-Tab","relationType":"handles"}
+{"type":"relation","from":"Lesson-09","to":"Pitfall-Helper-Exported-From-Test-File","relationType":"handles"}

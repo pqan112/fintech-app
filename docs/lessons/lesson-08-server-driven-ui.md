@@ -1,6 +1,6 @@
 # Lesson 08 — Server-driven UI
 
-- **Commit:** (chờ commit)
+- **Commit:** `50e56b6`
 - **Kiến thức:** [fintech/06-dynamic-ui](../fintech/06-dynamic-ui.md)
 
 ## Mục tiêu

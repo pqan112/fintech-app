@@ -1,6 +1,6 @@
 # WebSocket performance
 
-> Lesson 03: mock engine + rate control (phần dưới). Lesson 09 sẽ viết tiếp phần batching / coalescing / throttling.
+> Lesson 03: mock engine + rate control. Lesson 09: batching / coalescing / throttling phía web và bốn tần số (các mục "(Lesson 09)").
 
 > Code: `apps/api/src/market/`, `apps/api/src/realtime/market-event-publisher.ts`, `apps/api/src/realtime/command-handler.ts`, `packages/shared/src/market.ts`, `apps/web/src/realtime/useConnection.ts`, `apps/web/src/features/market/OrderBookTable.tsx`
 >
@@ -60,6 +60,21 @@ Thuật ngữ protocol và trading cơ bản (bid, ask, symbol…) nằm trong [
 - **`useRef` vs `useState`**: đổi state thì React render lại. Đổi ref thì không, nên ref hợp để đếm nhanh.
 - **External store / coalescing / throttling**: giới thiệu trước, Lesson 07/09 giải thích kỹ. External store là state nằm ngoài React. Coalescing là chỉ giữ giá trị mới nhất (90000, 90001, 90002 → 90002). Throttling là giới hạn số lần một việc chạy mỗi giây.
 
+### Lesson 09: xử lý tần số cao
+
+- **Batching (gom lô)**: giữ các update lại, rồi ghi store **một lần** cho cả lô. Giống bưu tá gom thư cả buổi rồi phát một chuyến, thay vì chạy về mỗi lá.
+- **Coalescing (gộp)**: trong một lô, chỉ giữ bản mới nhất của mỗi thứ. BTC 90000 → 90001 → 90002 → 90003 chỉ còn 90003. Chỉ đúng với **trạng thái** (giá, order book snapshot), sai với **sự kiện** (trade).
+- **Throttling (giới hạn nhịp)**: một việc chạy **tối đa N lần/giây**, dù được yêu cầu bao nhiêu lần. Ví dụ flush tối đa mỗi 100 ms.
+- **Debounce**: chờ đến khi yên lặng một khoảng rồi mới chạy một lần. Hợp cho ô tìm kiếm (chờ user ngừng gõ). **Sai** cho giá: thị trường không bao giờ yên, nên giá sẽ không bao giờ hiện.
+- **Flush**: lúc lô được ghi vào store.
+- **Frame**: một lần trình duyệt vẽ lại màn hình. Màn 60 Hz vẽ 60 frame/s, tức mỗi frame khoảng 16.7 ms.
+- **Frame budget**: khoảng 16.7 ms đó phải đủ cho JS, React render, layout và vẽ. Vượt quá thì trình duyệt bỏ frame và UI giật.
+- **`requestAnimationFrame` (rAF)**: "gọi hàm này ngay trước lần vẽ kế tiếp". Tối đa một lần mỗi frame. Tab bị ẩn thì rAF dừng hẳn. Lesson 11 dùng rAF để vẽ chart.
+- **FPS (frames per second)**: số frame trình duyệt vẽ được mỗi giây. 60 là mượt, dưới 30 là thấy giật.
+- **Main thread**: luồng duy nhất chạy JS, React và vẽ trang. Bận việc này thì việc khác (click, heartbeat, parse frame) phải xếp hàng.
+- **Bounded (có giới hạn)**: kích thước tối đa không phụ thuộc vào tốc độ dữ liệu vào. Lô của repo tối đa 3 quote + 3 book + 60 trade, dù 10 hay 10 000 msg/s.
+- **Bốn tần số**: network (frame nhận được) → state (lần ghi store) → render (lần React commit) → màn hình (FPS). Mục tiêu: mỗi tầng sau **thấp hơn hoặc bằng** tầng trước.
+
 ## What I learned
 
 - Market data nằm sau interface `MarketDataProvider`. `MockMarketDataProvider` sinh data, `MarketEventPublisher` đẩy tới client đã subscribe. Gateway không biết giá đến từ đâu.
@@ -69,6 +84,13 @@ Thuật ngữ protocol và trading cơ bản (bid, ask, symbol…) nằm trong [
 - Nest DI không inject được bằng interface (TS interface biến mất lúc runtime), nên phải inject bằng token `MARKET_DATA_PROVIDER`.
 - Order book gửi **snapshot** top 10 mỗi lần, không gửi diff.
 
+### Lesson 09
+
+- Mỗi frame WS là một lần ghi store thì tần số render bị buộc vào tần số mạng. Ở 1000 msg/s, nghìn lần ghi đó phần lớn không bao giờ lên màn hình (màn hình chỉ vẽ 60 lần/s).
+- Coalescing chỉ đúng với **trạng thái** (bản mới thay bản cũ). Trade là **sự kiện**: gộp trade là mất giao dịch. Vì vậy repo gộp quote/book, còn trade thì gom lô giữ nguyên.
+- Thứ tự quan trọng: lô đang chờ có thể chứa dữ liệu **cũ hơn** một REST snapshot vừa về. Phải flush lô trước rồi mới áp snapshot.
+- Throttle, không debounce: giá phải hiện **đều đặn**, không phải "khi thị trường yên".
+
 ## Why this matters in Fintech
 
 - **Không có nguồn tải thì không học được hiệu năng.** Sàn thật đẩy hàng trăm đến hàng nghìn event/s mỗi symbol. Debug panel của ta cần tái hiện được điều đó, có kiểm soát và không phụ thuộc API ngoài.
@@ -76,6 +98,12 @@ Thuật ngữ protocol và trading cơ bản (bid, ask, symbol…) nằm trong [
 - **Mock có seed thì deterministic.** Seed cố định (`seededRandom(42)`) cho ra cùng chuỗi giá mỗi lần, nên tái hiện được bug và test được invariant (`bid < ask`, book không bị "crossed").
 - **Integer tick** là cách các matching engine thật lưu giá. Cộng trừ số nguyên luôn chính xác, còn float trôi dần sau hàng triệu bước random walk.
 - **Đo rate thật.** Trong hệ thống tài chính, "cấu hình 1000/s" mà thực tế chạy 850/s là sai lệch giữa cái ta tin và cái đang xảy ra. Lesson 09 cũng dựa vào số đo, không dựa vào cấu hình.
+
+### Lesson 09
+
+- Thị trường biến động mạnh (tin tức, thanh lý hàng loạt) là lúc feed nhanh nhất **và** lúc user cần UI mượt nhất để huỷ lệnh hay đóng vị thế. UI nghẽn đúng lúc đó là lỗi nghiêm trọng.
+- Main thread bận render thì heartbeat PONG, kiểm tra seq và click đều trễ. Một UI chậm có thể gây reconnect giả.
+- Coalesce sai chỗ là lỗi nghiệp vụ, không chỉ lỗi hiệu năng: gộp trade thì volume và lịch sử giao dịch sai.
 
 ## Core concept
 
@@ -127,6 +155,32 @@ Mỗi event: chọn ngẫu nhiên một symbol, sau đó:
 
 Binance dùng diff kèm `lastUpdateId` và REST snapshot để resync. Đó đúng là Lesson 05 + 06. Ta chưa cần độ phức tạp đó.
 
+### Lesson 09: bốn tần số
+
+```text
+WS 1000 msg/s ─► StreamSync (seq, gap) ─► MarketBatcher ──flush──► market-store ─► React ─► màn hình
+ [Network]         [Processed]             [Coalesced]          [State updates]  [Renders]   [FPS]
+ 1000/s            1000/s                  ~900/s bị thay        ≤ 60/s           vài / ghi   ~60
+```
+
+Trước Lesson 09: State updates = Processed (mỗi frame một lần ghi). Sau: State updates ≤ số frame vẽ (chế độ `frame`), hoặc 10/s, 2/s (chế độ throttle).
+
+| Loại                     | Bản chất                     | Batcher làm gì                                                                                         |
+| ------------------------ | ---------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `PRICE_UPDATE`           | trạng thái                   | `Map<symbol, latest>`: bản mới **thay** bản cũ (coalesce)                                              |
+| `ORDER_BOOK_UPDATE`      | trạng thái (snapshot top 10) | như trên                                                                                               |
+| `TRADE_CREATED`          | sự kiện                      | mảng theo thứ tự đến (batch). Quá 20/symbol thì bỏ cái **cũ nhất** (trimmed), vì store cũng chỉ giữ 20 |
+| `ORDER_UPDATED`, control | hiếm (~1/1.5 s)              | không qua batcher, ghi thẳng                                                                           |
+
+Chế độ flush (`flush-scheduler.ts`), đổi được ngay trên UI:
+
+| Chế độ             | Ghi store tối đa | Dùng để                                |
+| ------------------ | ---------------- | -------------------------------------- |
+| `immediate`        | mỗi frame WS     | so sánh với hành vi cũ                 |
+| `frame` (mặc định) | ~60/s, theo rAF  | khớp nhịp vẽ của màn hình              |
+| `100ms`            | 10/s             | throttle, ví dụ cho bảng ít quan trọng |
+| `500ms`            | 2/s              | throttle mạnh, thấy rõ giá "nhảy cóc"  |
+
 ## Architecture
 
 ```text
@@ -154,6 +208,17 @@ Binance dùng diff kèm `lastUpdateId` và REST snapshot để resync. Đó đú
 | `realtime/command-handler.ts`         | `SET_RATE` nghĩa là gì  | timer của engine          |
 | `realtime/realtime.gateway.ts`        | gửi rate lúc connect    | event mix                 |
 
+### Lesson 09
+
+```text
+runtime.ts
+  streamSync.onEvent ─► countProcessed ─► switch(event.type)
+      PRICE_UPDATE / ORDER_BOOK_UPDATE / TRADE_CREATED ─► batcher.add() ─► count coalesced / trimmed
+  streamSync.onSnapshot ─► batcher.flushNow() ─► marketActions.applySnapshot()
+  batcher flush ─► marketActions.applyBatch(batch)  (MỘT setState)  ─► countStateUpdate
+  startFrameCounter(rAF) ─► countAnimationFrame  (FPS)
+```
+
 ## Implementation
 
 1. **Contract** (`packages/shared`):
@@ -175,6 +240,19 @@ Binance dùng diff kèm `lastUpdateId` và REST snapshot để resync. Đó đú
 8. **Web:**
    - `useConnection`: thêm `rate`, `setRate`, `msgPerSec` (đếm trong `ref`, mỗi giây `setState` một lần), `market[symbol].book`;
    - panel: nút chọn rate và `OrderBookTable`.
+
+### Lesson 09
+
+| File                                                                           | Vai trò                                                                    |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| `apps/web/src/realtime/market-batcher.ts`                                      | gom lô, gộp quote/book, giữ trade theo thứ tự, giới hạn kích thước         |
+| `apps/web/src/realtime/flush-scheduler.ts`                                     | `immediate` / `frame` / `100ms` / `500ms`, `FrameApi` thay được trong test |
+| `apps/web/src/realtime/fps-meter.ts`                                           | vòng rAF đếm frame                                                         |
+| `apps/web/src/store/market-store.ts`                                           | `applyBatch`: cả lô trong một `setState`                                   |
+| `apps/web/src/store/metrics-store.ts`                                          | `perSec` / `totals` của bốn tần số                                         |
+| `apps/web/src/realtime/runtime.ts`                                             | nối batcher, flush trước snapshot, `realtime.setFlushMode`                 |
+| `apps/web/src/features/connection/FrequencyPanel.tsx`, `FlushModeSelector.tsx` | bảng bốn tần số, nút chọn chế độ                                           |
+| `apps/web/src/realtime/testing/fake-frames.ts`                                 | rAF chạy bằng tay trong test                                               |
 
 ## Important code
 
@@ -242,6 +320,57 @@ for (let i = 0; i < 16; i++) {
 expect(count).toBe(1000); // cộng cố định 50 ms mỗi tick sẽ ra 800
 ```
 
+### Lesson 09
+
+Coalescing: thêm vào Map theo symbol, bản mới thay bản cũ. Lô có giới hạn tự nhiên (một entry mỗi symbol):
+
+```ts
+// apps/web/src/realtime/market-batcher.ts
+case 'quote': {
+  const had = this.quotes.has(update.payload.symbol);
+  this.quotes.set(update.payload.symbol, update.payload);
+  return had ? 'coalesced' : 'queued';
+}
+```
+
+Lên lịch **một** flush cho mỗi lô, không phải một flush cho mỗi message:
+
+```ts
+add(update: MarketUpdate): AddResult {
+  const result = this.queue(update);
+  if (this.schedule === null) this.flushNow();
+  else if (this.cancelScheduled === null) this.cancelScheduled = this.schedule(() => this.flush());
+  return result;
+}
+```
+
+Cả lô trong **một** `setState`, nên mỗi subscriber được báo một lần. Dòng không có trong lô giữ tham chiếu cũ (selective subscription của Lesson 07 vẫn chạy):
+
+```ts
+// apps/web/src/store/market-store.ts
+applyBatch: ({ quotes, books, trades }: MarketBatch) =>
+  useMarketStore.setState((s) => {
+    const rows = { ...s.rows };
+    …
+    return { rows };
+  }),
+```
+
+Thứ tự với REST snapshot:
+
+```ts
+// apps/web/src/realtime/runtime.ts
+const offSnapshot = streamSync.onSnapshot((snapshot) => {
+  batcher.flushNow(); // lô đang chờ CŨ HƠN snapshot: ghi trước
+  marketActions.applySnapshot(snapshot);
+  metrics.countStateUpdate();
+});
+```
+
+Bỏ `flushNow()` thì test `a REST snapshot is never overwritten by an older pending batch` fail: `expected '11.00' to be '20.00'`. Snapshot seq 20 bị ghi đè bởi giá seq 11 đang nằm trong lô.
+
+Tại sao không bỏ luôn lô thay vì flush? Vì snapshot **không** chứa trade: trade đang chờ là giao dịch thật, bỏ đi là mất.
+
 ## Common mistakes
 
 - **Giả định timer nổ đúng giờ.** Bản đầu cộng `rate × TICK_MS` mỗi tick. Chạy thật trên Windows ở rate 1000 chỉ đo được **850 msg/s**: interval 50 ms thực tế nổ mỗi ~59 ms. Sửa bằng cách đo `performance.now()`, kết quả 1007 msg/s.
@@ -252,6 +381,17 @@ expect(count).toBe(1000); // cộng cố định 50 ms mỗi tick sẽ ra 800
 - **Inject bằng interface** (`constructor(private p: MarketDataProvider)`). Nest thấy `Object` lúc runtime và báo lỗi không resolve được. Phải dùng token.
 - **Quên `stop()` / gỡ listener.** Timer sống lâu hơn app, test bị treo, hot reload sinh ra hai engine. `start()` idempotent và `onModuleDestroy` dọn cả hai.
 - **Để engine biết về socket.** Lúc đó không test được engine nếu không có mạng, và không đổi được sang feed thật.
+
+### Lesson 09
+
+- **Gộp trade.** Hai trade cùng giá là hai giao dịch. Gộp là sai volume, sai lịch sử.
+- **Debounce giá.** Feed liên tục thì debounce không bao giờ chạy.
+- **Lô không giới hạn.** `requestAnimationFrame` dừng khi tab ẩn. Một mảng "mọi message từ lần flush trước" sẽ phình mãi. Bản đầu của repo có lỗi này: mảng thứ tự trade vẫn giữ trade đã bị cắt. Đã sửa, có test `stays bounded while no frame runs (hidden tab)`.
+- **Áp snapshot khi lô cũ còn chờ.** Xem đoạn code ở trên.
+- **Một `setState` cho mỗi phần tử trong lô.** Gom lô xong nhưng ghi store N lần thì vẫn N lần notify. Phải ghi cả lô một lần (`applyBatch`).
+- **Lên lịch một rAF cho mỗi message.** 1000 callback mỗi frame. Chỉ lên lịch khi chưa có flush nào đang chờ.
+- **Quên huỷ rAF hoặc timer khi dispose.** Vòng FPS và flush chạy mãi sau khi pipeline đã chết.
+- **Coalesce trước khi kiểm tra seq.** Gộp phải nằm **sau** StreamSync. Gộp trước thì mất seq ở giữa, gap detection nhầm.
 
 ## Performance considerations
 
@@ -267,6 +407,16 @@ expect(count).toBe(1000); // cộng cố định 50 ms mỗi tick sẽ ra 800
 - `msgPerSec` đếm trong `useRef` và chỉ `setState` mỗi giây một lần. Đây là ví dụ nhỏ đầu tiên của việc **tách tần số đo khỏi tần số render**.
 - Snapshot order book (~20 level, ~1 KB) tốn băng thông hơn diff. Đổi lại, client không cần logic resync.
 
+### Lesson 09
+
+- Chi phí của batcher: một `Map.set` mỗi quote, một `push` mỗi trade. Hầu như bằng 0 so với một lần render React.
+- `applyBatch` sao chép object `rows` (3 symbol) một lần mỗi flush, thay vì mỗi message.
+- Chế độ `frame` thêm độ trễ tối đa một frame (~16 ms) giữa lúc nhận và lúc hiện. Người không thấy được. Throttle 500 ms thêm tới 500 ms: thấy được, chỉ hợp cho dữ liệu ít quan trọng.
+- Khi tab ẩn, rAF dừng: không flush, không render. Lô có giới hạn nên bộ nhớ không tăng. Tab hiện lại thì một flush mang trạng thái mới nhất.
+- Replay 2000 frame sau reconnect (Lesson 05) giờ đi vào một lô: một lần ghi store thay vì 2000.
+- Số đo thật: mở bảng "Pipeline: four frequencies" ở 1000 msg/s. Đổi `immediate` ↔ `per frame` và so cột State updates, Renders, FPS.
+- Batching giảm **bao nhiêu lần** ghi. Lesson 10 xem tiếp **mỗi lần render tốn bao nhiêu** (memo, virtualization).
+
 ## Interview questions
 
 1. Làm sao phát event đều đặn 1000 lần/s trong Node khi timer không chính xác tới 1 ms?
@@ -275,6 +425,15 @@ expect(count).toBe(1000); // cộng cố định 50 ms mỗi tick sẽ ra 800
 4. Order book nên gửi snapshot hay diff? Mỗi cách đòi hỏi gì ở client?
 5. Một control (rate) có tác dụng global. Bạn báo cho các client khác thế nào, và reply cho người gửi thế nào?
 6. Vì sao mock cần seed? Seed giúp gì khi debug sự cố?
+
+### Lesson 09
+
+7. Batching, coalescing và throttling khác nhau thế nào? Cho mỗi cái một ví dụ trong trading UI.
+8. Vì sao không được coalesce trade? Dữ liệu nào coalesce được?
+9. Vì sao throttle chứ không debounce cho giá?
+10. Lô đang chờ và REST snapshot: chuyện gì xảy ra nếu áp sai thứ tự? Sửa thế nào?
+11. requestAnimationFrame dừng khi tab ẩn. Thiết kế lô thế nào để bộ nhớ không tăng?
+12. Bốn tần số là gì? Bạn đo từng cái ở đâu?
 
 ## Things I should remember
 
@@ -285,6 +444,15 @@ expect(count).toBe(1000); // cộng cố định 50 ms mỗi tick sẽ ra 800
 - Interface trong Nest DI cần token.
 - Rate tính cho cả 3 symbol cộng lại, trước khi lọc subscription.
 
+### Lesson 09
+
+- Coalesce **trạng thái**, batch **sự kiện**. Không bao giờ gộp trade.
+- Ghi store theo nhịp màn hình (rAF) hoặc throttle, không theo nhịp mạng.
+- Một flush là một `setState`. Một lô chỉ có một flush được lên lịch.
+- Lô phải có giới hạn độc lập với tốc độ vào.
+- Flush lô trước khi áp snapshot.
+- Gộp nằm sau seq check.
+
 ## Exercises
 
 1. `pnpm dev`, tick cả 3 symbol, chọn **1 msg/s** rồi **1000 msg/s**. Xem `msg/s` trong panel và CPU tab trong Task Manager của Chrome. UI có theo kịp không?
@@ -293,3 +461,11 @@ expect(count).toBe(1000); // cộng cố định 50 ms mỗi tick sẽ ra 800
 4. Trong `tick()`, thay `elapsed` bằng `TICK_MS` rồi chạy test. Test nào fail và in ra số mấy? Xong thì revert.
 5. Đổi `HALF_SPREAD_BPS` thành 5 và quan sát bảng order book. Test nào bảo vệ invariant `bid < ask`?
 6. (Suy nghĩ) Nếu thêm `RealMarketDataProvider` đọc từ Binance, `setRate` nên làm gì?
+
+### Lesson 09
+
+7. 1000 msg/s, tick cả 3 symbol. So bảng "Pipeline: four frequencies" ở `immediate` và `per frame (rAF)`: State updates/s và Renders/s đổi bao nhiêu? FPS có đổi không?
+8. Chọn `throttle 500 ms`. Giá trên bảng Market nhảy thế nào? Khi nào chấp nhận được độ trễ này?
+9. Chuyển sang tab khác 10 giây rồi quay lại. FPS và State updates về bao nhiêu khi tab ẩn? Giá có đúng ngay khi quay lại không?
+10. Trong `runtime.ts`, xoá `batcher.flushNow()` trong `onSnapshot` rồi chạy `pnpm test`. Đọc test fail, giải thích. Xong thì revert.
+11. (Suy nghĩ) Order book đang là snapshot nên coalesce được. Nếu server đổi sang gửi diff, batcher phải làm gì?

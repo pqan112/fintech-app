@@ -5,6 +5,8 @@ import { OrdersPanel } from '../orders/OrdersPanel';
 import { BadFrameControls, ConnectionControls } from './ConnectionControls';
 import { ConnectionStatus, SessionInfo } from './ConnectionStatus';
 import { DebugLog } from './DebugLog';
+import { FlushModeSelector } from './FlushModeSelector';
+import { FrequencyPanel } from './FrequencyPanel';
 import { RecoveryPanel } from './RecoveryPanel';
 import { RenderCounts } from './RenderCounts';
 
@@ -25,6 +27,10 @@ export function ConnectionPanel() {
 
       <h3>Simulator rate (global, all clients)</h3>
       <RateSelector />
+
+      <h3>Pipeline: four frequencies (Lesson 09)</h3>
+      <FlushModeSelector />
+      <FrequencyPanel />
 
       <MarketHeading />
       <MarketTable />

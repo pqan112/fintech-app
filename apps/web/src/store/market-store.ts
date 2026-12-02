@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { MarketBatch } from '../realtime/market-batcher';
 import type {
   MarketSnapshotResponse,
   MarketSymbol,
@@ -62,6 +63,27 @@ export const marketActions = {
       recentTrades: [trade, ...(row?.recentTrades ?? [])].slice(0, RECENT_TRADES_LIMIT),
     })),
   applyBook: (book: OrderBookUpdate) => patchRow(book.symbol, { book }),
+  /**
+   * Lesson 09: a whole batch in ONE setState, so subscribers are notified once per flush,
+   * not once per message. Rows the batch does not touch keep their reference.
+   */
+  applyBatch: ({ quotes, books, trades }: MarketBatch) =>
+    useMarketStore.setState((s) => {
+      const rows = { ...s.rows };
+      const touch = (symbol: MarketSymbol, patch: (row: MarketRow | undefined) => MarketRow) => {
+        rows[symbol] = { ...rows[symbol], ...patch(rows[symbol]) };
+      };
+      for (const quote of quotes) touch(quote.symbol, () => ({ quote }));
+      for (const book of books) touch(book.symbol, () => ({ book }));
+      // Oldest first, so the newest trade ends up first in recentTrades.
+      for (const trade of trades) {
+        touch(trade.symbol, (row) => ({
+          lastTrade: trade,
+          recentTrades: [trade, ...(row?.recentTrades ?? [])].slice(0, RECENT_TRADES_LIMIT),
+        }));
+      }
+      return { rows };
+    }),
   /** Lesson 06: a REST snapshot REPLACES the quote and book it carries (no merge). */
   applySnapshot: ({ symbol, quote, book }: MarketSnapshotResponse) =>
     patchRow(symbol, { ...(quote ? { quote } : {}), ...(book ? { book } : {}) }),

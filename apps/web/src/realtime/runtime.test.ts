@@ -5,6 +5,7 @@ import { useMarketStore } from '../store/market-store';
 import { metrics } from '../store/metrics-store';
 import { useOrdersStore } from '../store/orders-store';
 import { realtime, startRealtime } from './runtime';
+import { fakeFrames } from './testing/fake-frames';
 import { Fake, FakeWebSocket, lastSocket } from './testing/fake-websocket';
 
 const at = '2026-12-01T10:00:00.000Z';
@@ -30,7 +31,9 @@ const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 function start() {
   controlSeq = 0;
   const marketFetches: Array<(s: MarketSnapshotResponse) => void> = [];
+  const frames = fakeFrames();
   const dispose = startRealtime({
+    frames: frames.api,
     url: 'ws://test/ws',
     WebSocketImpl: Fake,
     fetchMarketSnapshot: () => new Promise((resolve) => marketFetches.push(resolve)),
@@ -38,7 +41,7 @@ function start() {
   });
   const socket = lastSocket();
   socket.serverAccepts();
-  return { dispose, socket, marketFetches };
+  return { dispose, socket, marketFetches, runFrame: frames.runFrame };
 }
 
 describe('realtime runtime (Lesson 07)', () => {
@@ -72,8 +75,83 @@ describe('realtime runtime (Lesson 07)', () => {
     });
     await flush();
     t.socket.serverSends(price(11));
+    t.runFrame(); // Lesson 09: market frames reach the store at the next animation frame
     expect(useMarketStore.getState().rows.BTCUSDT?.quote?.price).toBe('11.00');
     expect(useMarketStore.getState().rows.ETHUSDT).toBeUndefined();
+  });
+
+  async function liveFromSnapshot(t: ReturnType<typeof start>, seq: number) {
+    t.socket.serverSends(control('WELCOME', { clientId: 'c', serverTime: at, epoch: 'e1' }));
+    t.socket.serverSends(control('SUBSCRIBED', { requestId: 'r1', subscriptions: ['BTCUSDT'] }));
+    const p = `${seq}.00`;
+    t.marketFetches.at(-1)!({
+      epoch: 'e1',
+      symbol: 'BTCUSDT',
+      seq,
+      quote: { symbol: 'BTCUSDT', price: p, bid: p, ask: p },
+      book: null,
+    });
+    await flush();
+    t.runFrame();
+  }
+
+  it('Lesson 09: many frames, one store write per animation frame (coalesced)', async () => {
+    const t = start();
+    dispose = t.dispose;
+    await liveFromSnapshot(t, 10);
+    let writes = 0;
+    const off = useMarketStore.subscribe(() => writes++);
+    for (let seq = 11; seq <= 60; seq++) t.socket.serverSends(price(seq));
+    expect(writes).toBe(0);
+    t.runFrame();
+    off();
+    expect(writes).toBe(1);
+    expect(useMarketStore.getState().rows.BTCUSDT?.quote?.price).toBe('60.00');
+    metrics.rollSecond();
+    metrics.publish(null);
+    expect(metrics.store.getSnapshot().totals).toMatchObject({ coalesced: 49 });
+  });
+
+  it('Lesson 09: a REST snapshot is never overwritten by an older pending batch', async () => {
+    const t = start();
+    dispose = t.dispose;
+    await liveFromSnapshot(t, 10);
+    t.socket.serverSends(price(11)); // pending in the batch, no frame yet
+    t.socket.serverSends(price(13)); // gap: 12 missing → RESYNC
+    const resync = t.socket.commands().find((c) => c.type === 'RESYNC');
+    expect(resync).toBeDefined();
+    t.socket.serverSends(
+      control('REPLAY_UNAVAILABLE', {
+        requestId: resync!.requestId,
+        symbol: 'BTCUSDT',
+        oldestSeq: 15,
+        lastSeq: 20,
+      }),
+    );
+    t.marketFetches.at(-1)!({
+      epoch: 'e1',
+      symbol: 'BTCUSDT',
+      seq: 20,
+      quote: { symbol: 'BTCUSDT', price: '20.00', bid: '20.00', ask: '20.00' },
+      book: null,
+    });
+    await flush();
+    t.runFrame(); // without flushNow() before the snapshot, this frame would write 11.00
+    expect(useMarketStore.getState().rows.BTCUSDT?.quote?.price).toBe('20.00');
+  });
+
+  it('Lesson 09: setFlushMode("immediate") writes every frame again', async () => {
+    const t = start();
+    dispose = t.dispose;
+    await liveFromSnapshot(t, 10);
+    realtime.setFlushMode('immediate');
+    expect(useConnectionStore.getState().flushMode).toBe('immediate');
+    let writes = 0;
+    const off = useMarketStore.subscribe(() => writes++);
+    t.socket.serverSends(price(11));
+    t.socket.serverSends(price(12));
+    off();
+    expect(writes).toBe(2);
   });
 
   it('a market tick does not touch the orders store', async () => {

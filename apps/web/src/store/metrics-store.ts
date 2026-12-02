@@ -10,6 +10,34 @@ export interface RenderStat {
   perSec: number;
 }
 
+/**
+ * Lesson 09: the four frequencies, per second, left to right along the pipeline.
+ *   network → processed → (coalesced away) → stateUpdates → renders → fps
+ */
+export interface PipelineRates {
+  /** Frames the socket delivered. */
+  network: number;
+  /** Frames that passed the seq checks and reached the app (all streams). */
+  processed: number;
+  /** Quotes/books replaced in a batch before anyone saw them. */
+  coalesced: number;
+  /** Queued trades dropped beyond the per-symbol limit. */
+  trimmed: number;
+  /** Writes to the market store (one per flush, plus REST snapshots). */
+  stateUpdates: number;
+  /** Component commits, all counted components together. */
+  renders: number;
+  /** Animation frames the browser ran (0 when the tab is hidden). */
+  fps: number;
+}
+
+export interface PipelineTotals {
+  processed: number;
+  coalesced: number;
+  trimmed: number;
+  stateUpdates: number;
+}
+
 export interface MetricsSnapshot {
   /** Frames the socket delivered (network frequency, before faults and seq checks). */
   received: number;
@@ -22,7 +50,21 @@ export interface MetricsSnapshot {
   faults: FaultStats;
   /** Render frequency, per component name. */
   renders: Record<string, RenderStat>;
+  /** Lesson 09. */
+  perSec: PipelineRates;
+  totals: PipelineTotals;
 }
+
+const ZERO_RATES: PipelineRates = {
+  network: 0,
+  processed: 0,
+  coalesced: 0,
+  trimmed: 0,
+  stateUpdates: 0,
+  renders: 0,
+  fps: 0,
+};
+const ZERO_TOTALS: PipelineTotals = { processed: 0, coalesced: 0, trimmed: 0, stateUpdates: 0 };
 
 export const INITIAL_METRICS: MetricsSnapshot = {
   received: 0,
@@ -32,7 +74,21 @@ export const INITIAL_METRICS: MetricsSnapshot = {
   orders: null,
   faults: { dropped: 0, delayed: 0 },
   renders: {},
+  perSec: ZERO_RATES,
+  totals: ZERO_TOTALS,
 };
+
+/** A running total plus "how many in the last full second". */
+interface RateCounter {
+  total: number;
+  atLastSecond: number;
+  perSec: number;
+}
+const newCounter = (): RateCounter => ({ total: 0, atLastSecond: 0, perSec: 0 });
+function roll(counter: RateCounter): void {
+  counter.perSec = counter.total - counter.atLastSecond;
+  counter.atLastSecond = counter.total;
+}
 
 export interface PublishedStats {
   sync: SyncStats;
@@ -55,17 +111,37 @@ export interface PublishedStats {
  */
 export function createMetrics() {
   const store = createExternalStore<MetricsSnapshot>(INITIAL_METRICS);
-  let received = 0;
   let invalid = 0;
-  let framesThisSecond = 0;
-  let msgPerSec = 0;
-  const renders = new Map<string, { total: number; atLastSecond: number; perSec: number }>();
+  let network = newCounter();
+  let processed = newCounter();
+  let coalesced = newCounter();
+  let trimmed = newCounter();
+  let stateUpdates = newCounter();
+  let frames = newCounter();
+  let rendersPerSec = 0;
+  const renders = new Map<string, RateCounter>();
 
   return {
     store,
+    /** Network frequency: one per socket frame. */
     countFrame(): void {
-      received += 1;
-      framesThisSecond += 1;
+      network.total += 1;
+    },
+    countProcessed(): void {
+      processed.total += 1;
+    },
+    countCoalesced(): void {
+      coalesced.total += 1;
+    },
+    countTrimmed(): void {
+      trimmed.total += 1;
+    },
+    countStateUpdate(): void {
+      stateUpdates.total += 1;
+    },
+    /** One per requestAnimationFrame callback (fps-meter.ts). */
+    countAnimationFrame(): void {
+      frames.total += 1;
     },
     countInvalid(): void {
       invalid += 1;
@@ -73,15 +149,17 @@ export function createMetrics() {
     countRender(name: string): void {
       const stat = renders.get(name);
       if (stat) stat.total += 1;
-      else renders.set(name, { total: 1, atLastSecond: 0, perSec: 0 });
+      else renders.set(name, { ...newCounter(), total: 1 });
     },
     /** Called once per second: turns "frames so far" into rates. */
     rollSecond(): void {
-      msgPerSec = framesThisSecond;
-      framesThisSecond = 0;
+      for (const counter of [network, processed, coalesced, trimmed, stateUpdates, frames]) {
+        roll(counter);
+      }
+      rendersPerSec = 0;
       for (const stat of renders.values()) {
-        stat.perSec = stat.total - stat.atLastSecond;
-        stat.atLastSecond = stat.total;
+        roll(stat);
+        rendersPerSec += stat.perSec;
       }
     },
     /** Copies the counters into a NEW snapshot and notifies subscribers once. */
@@ -92,9 +170,24 @@ export function createMetrics() {
       }
       const prev = store.getSnapshot();
       store.setState({
-        received,
+        received: network.total,
         invalid,
-        msgPerSec,
+        msgPerSec: network.perSec,
+        perSec: {
+          network: network.perSec,
+          processed: processed.perSec,
+          coalesced: coalesced.perSec,
+          trimmed: trimmed.perSec,
+          stateUpdates: stateUpdates.perSec,
+          renders: rendersPerSec,
+          fps: frames.perSec,
+        },
+        totals: {
+          processed: processed.total,
+          coalesced: coalesced.total,
+          trimmed: trimmed.total,
+          stateUpdates: stateUpdates.total,
+        },
         sync: stats ? stats.sync : prev.sync,
         orders: stats ? stats.orders : prev.orders,
         faults: stats ? stats.faults : prev.faults,
@@ -102,10 +195,14 @@ export function createMetrics() {
       });
     },
     reset(): void {
-      received = 0;
       invalid = 0;
-      framesThisSecond = 0;
-      msgPerSec = 0;
+      network = newCounter();
+      processed = newCounter();
+      coalesced = newCounter();
+      trimmed = newCounter();
+      stateUpdates = newCounter();
+      frames = newCounter();
+      rendersPerSec = 0;
       renders.clear();
       store.setState(INITIAL_METRICS);
     },

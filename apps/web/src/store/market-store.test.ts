@@ -77,6 +77,33 @@ describe('market store (Lesson 07)', () => {
     expect(useMarketStore.getState().rows.SOLUSDT?.recentTrades).not.toBe(trades);
   });
 
+  it('applyBatch: one notification for the whole batch, untouched rows keep their reference (Lesson 09)', () => {
+    marketActions.applyPrice(quote('SOLUSDT', '5.00'));
+    const sol = useMarketStore.getState().rows.SOLUSDT;
+    const listener = vi.fn();
+    const off = useMarketStore.subscribe(listener);
+    const t1: TradeCreated = {
+      tradeId: 'a',
+      symbol: 'BTCUSDT',
+      price: '1',
+      quantity: '1',
+      side: 'BUY',
+    };
+    const t2: TradeCreated = { ...t1, tradeId: 'b' };
+    marketActions.applyBatch({
+      quotes: [quote('BTCUSDT', '1.00'), quote('ETHUSDT', '2.00')],
+      books: [],
+      trades: [t1, t2],
+    });
+    off();
+    expect(listener).toHaveBeenCalledTimes(1);
+    const rows = useMarketStore.getState().rows;
+    expect(rows.SOLUSDT).toBe(sol);
+    expect(rows.BTCUSDT?.quote?.price).toBe('1.00');
+    expect(rows.BTCUSDT?.lastTrade?.tradeId).toBe('b');
+    expect(rows.BTCUSDT?.recentTrades?.map((t) => t.tradeId)).toEqual(['b', 'a']);
+  });
+
   it('applySnapshot replaces quote/book it carries, keeps what it does not (null)', () => {
     marketActions.applyPrice(quote('BTCUSDT', '1.00'));
     marketActions.applySnapshot({

@@ -12,7 +12,7 @@ import {
   useConnectionStore,
   type FaultToggles,
 } from '../store/connection-store';
-import { marketActions } from '../store/market-store';
+import { marketActions, RECENT_TRADES_LIMIT } from '../store/market-store';
 import { metrics } from '../store/metrics-store';
 import { ordersActions } from '../store/orders-store';
 import {
@@ -24,6 +24,15 @@ import {
 } from './connection-manager';
 import { describeNotice, describeOrderNotice } from './describe-notice';
 import { DELAY_FAULT, DROP_FAULT, FaultInjector, NO_FAULTS } from './fault-injector';
+import {
+  browserFrameApi,
+  createSchedule,
+  DEFAULT_FLUSH_MODE,
+  type FlushMode,
+  type FrameApi,
+} from './flush-scheduler';
+import { startFrameCounter } from './fps-meter';
+import { MarketBatcher, type AddResult } from './market-batcher';
 import { OrderSync, type FetchOrdersSnapshot } from './order-sync';
 import { StreamSync, type FetchMarketSnapshot } from './stream-sync';
 import { WsClient, type WebSocketConstructor } from './ws-client';
@@ -51,11 +60,16 @@ export interface RealtimeDeps {
   fetchMarketSnapshot?: FetchMarketSnapshot;
   fetchOrdersSnapshot?: FetchOrdersSnapshot;
   managerOptions?: ConnectionManagerOptions;
+  /** Lesson 09: requestAnimationFrame, replaced by a hand-driven one in tests. */
+  frames?: FrameApi;
+  flushMode?: FlushMode;
 }
 
 interface Runtime {
   manager: ConnectionManager;
   injector: FaultInjector;
+  batcher: MarketBatcher;
+  frames: FrameApi;
   dispose: () => void;
 }
 
@@ -80,9 +94,11 @@ const log = connectionActions.appendLog;
  * results in 17 useState calls: every PRICE_UPDATE re-rendered the whole panel.
  * Now a frame only writes a store. Only components whose selected slice changed re-render.
  *
- * NOT done yet, on purpose: each frame is still one store write. At 1000 msg/s a price row
- * can re-render up to 1000 times per second. Lesson 09 (batching / coalescing) fixes how
- * OFTEN; this lesson fixes WHO.
+ * Lesson 07 fixed WHO re-renders. Lesson 09 fixes how OFTEN: market frames go through a
+ * MarketBatcher (coalesce quotes/books, batch trades) and reach the store once per flush
+ * (default: once per animation frame), not once per message:
+ *
+ *   network (1000/s) → processed (1000/s) → coalesced away (~940/s) → store writes (≤60/s)
  *
  * Returns dispose(). App calls it from useEffect, so StrictMode's dev double-mount runs
  * start → dispose → start, and dispose must leave no socket or timer behind.
@@ -105,6 +121,24 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
   );
   // Lesson 06: orders = REST snapshot + ORDER_UPDATED events.
   const orderSync = new OrderSync(deps.fetchOrdersSnapshot ?? fetchOrdersSnapshot);
+  // Lesson 09: market data is batched; orders and control frames are rare and go straight in.
+  const frames = deps.frames ?? browserFrameApi();
+  const flushMode = deps.flushMode ?? DEFAULT_FLUSH_MODE;
+  connectionActions.patch({ flushMode });
+  const batcher = new MarketBatcher(
+    (batch) => {
+      marketActions.applyBatch(batch);
+      metrics.countStateUpdate();
+    },
+    createSchedule(flushMode, frames),
+    { maxTradesPerSymbol: RECENT_TRADES_LIMIT },
+  );
+  const count = (result: AddResult) => {
+    if (result === 'coalesced') metrics.countCoalesced();
+    else if (result === 'trimmed') metrics.countTrimmed();
+  };
+  const stopFrameCounter = startFrameCounter(frames, metrics.countAnimationFrame);
+
   const injector = new FaultInjector((event) => {
     if (isOrderStreamEvent(event)) orderSync.handle(event);
     else streamSync.handle(event);
@@ -167,10 +201,17 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
     ),
   );
   const offOrders = orderSync.onChange(ordersActions.setOrders);
-  const offSnapshot = streamSync.onSnapshot(marketActions.applySnapshot);
+  const offSnapshot = streamSync.onSnapshot((snapshot) => {
+    // The pending batch holds frames OLDER than this snapshot. Write them first: flushed
+    // after, they would overwrite the snapshot with stale prices.
+    batcher.flushNow();
+    marketActions.applySnapshot(snapshot);
+    metrics.countStateUpdate();
+  });
 
   // App side: only frames StreamSync let through (in order, no duplicates).
   const offEvent = streamSync.onEvent((event: ServerEvent) => {
+    metrics.countProcessed();
     if (event.stream === 'control') connectionActions.patch({ lastControlSeq: event.seq });
     // Exhaustive switch: no casts, the payload type follows from event.type.
     switch (event.type) {
@@ -197,13 +238,13 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
         log('in', `#${event.seq} ECHO "${event.payload.text}" (${event.payload.requestId})`);
         break;
       case 'PRICE_UPDATE':
-        marketActions.applyPrice(event.payload);
+        count(batcher.add({ kind: 'quote', payload: event.payload }));
         break;
       case 'TRADE_CREATED':
-        marketActions.applyTrade(event.payload);
+        count(batcher.add({ kind: 'trade', payload: event.payload }));
         break;
       case 'ORDER_BOOK_UPDATE':
-        marketActions.applyBook(event.payload);
+        count(batcher.add({ kind: 'book', payload: event.payload }));
         break;
       case 'SIMULATOR_STATUS':
         connectionActions.patch({ rate: event.payload.rate });
@@ -245,11 +286,15 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
   const runtime: Runtime = {
     manager,
     injector,
+    batcher,
+    frames,
     // dispose() clears the retry/heartbeat timers too: a timer left behind would reconnect
     // a socket for a page that no longer shows it.
     dispose: () => {
       clearInterval(secondTimer);
       clearInterval(statsTimer);
+      stopFrameCounter();
+      batcher.dispose();
       offState();
       offRaw();
       offNotice();
@@ -311,6 +356,13 @@ export const realtime = {
     } catch (err) {
       log('system', err instanceof Error ? err.message : String(err));
     }
+  },
+  /** Lesson 09: switch flush mode live, to compare store writes and renders per second. */
+  setFlushMode: (mode: FlushMode) => {
+    if (!current) return;
+    current.batcher.setSchedule(createSchedule(mode, current.frames));
+    connectionActions.patch({ flushMode: mode });
+    log('system', `flush mode: ${mode}`);
   },
   toggleFault: (kind: keyof FaultToggles) => {
     if (!current) return;
