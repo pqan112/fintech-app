@@ -4,7 +4,6 @@ import {
   IsoTimestampSchema,
   MarketRateSchema,
   MarketSymbolSchema,
-  RequestIdSchema,
   TradeSideSchema,
 } from './primitives.js';
 import { OrderSchema } from './order.js';
@@ -17,7 +16,18 @@ import {
 import { TransactionSchema } from './transaction.js';
 
 /**
- * Server → client events. Every frame has the same envelope:
+ * The ONE Socket.IO event name that carries server → client events:
+ *   socket.emit('event', { type, stream, seq, timestamp, payload })
+ * One name instead of one per type, so the client has a single entry point that validates
+ * (parseServerEvent) and orders (seq) every frame, exactly like before the migration.
+ */
+export const SERVER_EVENT = 'event';
+
+/** HTTP path of the Socket.IO endpoint (same URL the native WebSocket used). */
+export const SOCKET_PATH = '/ws';
+
+/**
+ * Server → client events (pushed, nobody asked for them). Every frame has the same envelope:
  *
  *   { type, stream, seq, timestamp, payload }
  *
@@ -61,26 +71,21 @@ const ordersEvent = <const T extends string, P extends z.ZodType>(type: T, paylo
 const transactionsEvent = <const T extends string, P extends z.ZodType>(type: T, payload: P) =>
   serverEvent(type, TransactionsStreamSchema, payload);
 
+/**
+ * No INVALID_JSON any more: Socket.IO decodes the JSON itself, and a frame it cannot decode
+ * closes the connection before our code runs.
+ */
 export const ErrorCodeSchema = z.enum([
-  'INVALID_JSON',
   'INVALID_MESSAGE',
   'UNSUPPORTED_TYPE',
-  /** Lesson 14: too many commands. Keep going and the server closes the socket (1008). */
+  /** Lesson 14: too many commands. Keep going and the server disconnects the client. */
   'RATE_LIMITED',
 ]);
 
-/** Also the result type of a failed parse, so a parse failure maps 1:1 onto an ERROR event. */
+/** Also the result type of a failed parse, so a parse failure maps 1:1 onto an error ack. */
 export const ProtocolErrorSchema = z.object({
   code: ErrorCodeSchema,
   message: z.string(),
-  /** Present when the bad frame carried a readable requestId. */
-  requestId: RequestIdSchema.optional(),
-});
-
-const subscriptionsPayload = z.object({
-  requestId: RequestIdSchema,
-  /** The full set of symbols this connection is subscribed to AFTER the command. */
-  subscriptions: z.array(MarketSymbolSchema),
 });
 
 /** One price level: total quantity resting at that price. */
@@ -123,9 +128,6 @@ export const ServerEventSchema = z.discriminatedUnion('type', [
     }),
   ),
   controlEvent('SERVER_TIME', z.object({ serverTime: IsoTimestampSchema })),
-  controlEvent('SUBSCRIBED', subscriptionsPayload),
-  controlEvent('UNSUBSCRIBED', subscriptionsPayload),
-  controlEvent('ECHO', z.object({ requestId: RequestIdSchema, text: z.string() })),
   marketEvent('PRICE_UPDATE', PriceUpdatePayloadSchema),
   marketEvent(
     'TRADE_CREATED',
@@ -138,36 +140,6 @@ export const ServerEventSchema = z.discriminatedUnion('type', [
     }),
   ),
   marketEvent('ORDER_BOOK_UPDATE', OrderBookPayloadSchema),
-  /**
-   * Lesson 05: reply to RESYNC when the missed frames are still in the buffer. The server
-   * has just re-sent every frame from fromSeq to toSeq (same seq, same bytes) on this socket.
-   * toSeq = fromSeq - 1 means there was nothing to re-send.
-   */
-  controlEvent(
-    'REPLAY_COMPLETE',
-    z.object({
-      requestId: RequestIdSchema,
-      symbol: MarketSymbolSchema,
-      fromSeq: z.number().int().positive(),
-      toSeq: SeqCursorSchema,
-    }),
-  ),
-  /**
-   * Lesson 06 (replaces Lesson 05's MARKET_SNAPSHOT over WS): reply to RESYNC when the missed
-   * frames are gone from the buffer (or the client's seq is from another epoch).
-   * "I cannot replay. Fetch GET /api/market/snapshot and continue from its seq."
-   * The WebSocket stays the channel for CHANGES; the full state comes from REST.
-   */
-  controlEvent(
-    'REPLAY_UNAVAILABLE',
-    z.object({
-      requestId: RequestIdSchema,
-      symbol: MarketSymbolSchema,
-      /** What the buffer still holds, for the debug log: oldestSeq..lastSeq. */
-      oldestSeq: SeqCursorSchema,
-      lastSeq: SeqCursorSchema,
-    }),
-  ),
   /**
    * Lesson 06: an order changed. The payload is the WHOLE order after the change, so
    * applying it is "replace the row by id": idempotent.
@@ -183,13 +155,13 @@ export const ServerEventSchema = z.discriminatedUnion('type', [
     z.object({
       /** Market events the simulator generates per second, all symbols together. */
       rate: MarketRateSchema,
-      /** Only in the copy sent to the client whose SET_RATE caused this change. */
-      requestId: RequestIdSchema.optional(),
     }),
   ),
+  /**
+   * Only for frames that cannot be answered through an ack: an unknown event name or a
+   * command sent without an ack callback. Every other error travels in the command's ack.
+   */
   controlEvent('ERROR', ProtocolErrorSchema),
-  /** Lesson 04: reply to PING. The client measures round-trip time from it. */
-  controlEvent('PONG', z.object({ requestId: RequestIdSchema })),
 ]);
 
 /** Types are inferred from the schemas: one source of truth, so type and validator cannot drift. */
@@ -205,7 +177,6 @@ export type TradeCreated = ServerEventPayload<'TRADE_CREATED'>;
 export type OrderBookUpdate = ServerEventPayload<'ORDER_BOOK_UPDATE'>;
 export type OrderBookLevel = z.infer<typeof OrderBookLevelSchema>;
 export type SimulatorStatus = ServerEventPayload<'SIMULATOR_STATUS'>;
-export type ReplayUnavailable = ServerEventPayload<'REPLAY_UNAVAILABLE'>;
 
 /** Lesson 05: the events that carry a market stream seq (replayable). */
 export type MarketStreamEvent = Extract<ServerEvent, { stream: `market:${string}` }>;

@@ -12,7 +12,8 @@ const trade = (id: string): MarketEvent => ({
   payload: { tradeId: id, symbol: 'BTCUSDT', price: '1.00', quantity: '1', side: 'BUY' },
 });
 
-function parse(frame: string): ServerEvent {
+/** Socket.IO encodes the object; the client validates the decoded value. Same check here. */
+function parse(frame: unknown): ServerEvent {
   const result = parseServerEvent(frame);
   if (!result.ok) throw new Error(result.error.message);
   return result.value;

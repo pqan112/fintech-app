@@ -10,12 +10,12 @@ const price = (seq: number): ServerEvent => ({
   timestamp: at,
   payload: { symbol: 'BTCUSDT', price: '1', bid: '1', ask: '1' },
 });
-const pong = (seq: number): ServerEvent => ({
-  type: 'PONG',
+const control = (seq: number): ServerEvent => ({
+  type: 'SERVER_TIME',
   stream: 'control',
   seq,
   timestamp: at,
-  payload: { requestId: 'p' },
+  payload: { serverTime: at },
 });
 
 /** Scripted randomness: each call returns the next value. */
@@ -46,8 +46,8 @@ describe('FaultInjector (Lesson 05 debug)', () => {
     ); // random 0 < any rate
     f.configure({ dropRate: 0.05 });
     f.handle(price(1));
-    f.handle(pong(1));
-    expect(out.map((e) => e.type)).toEqual(['PONG']);
+    f.handle(control(1));
+    expect(out.map((e) => e.type)).toEqual(['SERVER_TIME']);
     expect(f.getStats().dropped).toBe(1);
   });
 

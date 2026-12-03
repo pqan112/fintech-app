@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import { SYMBOLS, type MarketSnapshotResponse, type MarketSymbol } from '@fintech/shared';
+import {
+  SYMBOLS,
+  type MarketSnapshotResponse,
+  type MarketSymbol,
+  type ResyncReply,
+} from '@fintech/shared';
 import {
   MARKET_DATA_PROVIDER,
   type MarketDataProvider,
@@ -20,13 +25,14 @@ export const REPLAY_BUFFER_SIZE = 2000;
  * The bridge: provider events in, frames to SUBSCRIBED connections out.
  *
  *   MarketDataProvider ──event──► publisher ──► MarketStream (seq, buffer, cache)
- *                                     └──frame──► registry.subscribersOf(symbol) ──► sendFrame()
+ *                                     └──frame──► registry.publishMarket(symbol)
+ *                                                 = io.to(symbol).emit('event', frame)
  *
  * Neither side knows the other: the provider does not know sockets exist, the gateway
  * does not know where prices come from.
  *
  * Lesson 05: the publisher, not the connection, numbers market events. One seq per symbol,
- * shared by all clients, and each frame is serialised once instead of once per subscriber.
+ * shared by all clients. Socket.IO encodes a room broadcast once for all its members.
  */
 @Injectable()
 export class MarketEventPublisher implements OnModuleInit, OnModuleDestroy {
@@ -56,32 +62,31 @@ export class MarketEventPublisher implements OnModuleInit, OnModuleDestroy {
 
   publish(event: MarketEvent): void {
     const frame = this.stream(event.payload.symbol).append(event);
-    for (const connection of this.registry.subscribersOf(event.payload.symbol)) {
-      connection.sendFrame(frame);
-    }
+    this.registry.publishMarket(event.payload.symbol, frame);
   }
 
   /**
-   * Answers RESYNC. Runs synchronously, so no live frame can slip in between the replayed
-   * frames and REPLAY_COMPLETE: Node handles one thing at a time.
+   * Answers RESYNC: re-sends the missed frames on this socket, then returns the ack's data.
+   * Runs synchronously, so no live frame can slip in between the replayed frames and the
+   * answer, and Socket.IO delivers packets of one socket in order: the client has applied
+   * the replay before its emitWithAck resolves.
    *
-   * Lesson 06: when the frames are gone, the answer is REPLAY_UNAVAILABLE and the client
-   * fetches GET /api/market/snapshot. Lesson 05 sent the snapshot itself over WS.
+   * Lesson 06: when the frames are gone, the answer is 'unavailable' and the client fetches
+   * GET /api/market/snapshot.
    */
-  resync(connection: ClientConnection, symbol: MarketSymbol, fromSeq: number, requestId: string) {
+  resync(connection: ClientConnection, symbol: MarketSymbol, fromSeq: number): ResyncReply {
     const stream = this.stream(symbol);
     const frames = stream.replayFrom(fromSeq);
     if (frames) {
       for (const frame of frames) connection.sendFrame(frame);
-      connection.send('REPLAY_COMPLETE', { requestId, symbol, fromSeq, toSeq: stream.lastSeq });
-      return;
+      return { status: 'replayed', symbol, fromSeq, toSeq: stream.lastSeq };
     }
-    connection.send('REPLAY_UNAVAILABLE', {
-      requestId,
+    return {
+      status: 'unavailable',
       symbol,
       oldestSeq: stream.oldestSeq,
       lastSeq: stream.lastSeq,
-    });
+    };
   }
 
   /** Lesson 06: backs GET /api/market/snapshot. Synchronous, so quote, book and seq match. */

@@ -1,12 +1,16 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { SYMBOLS, assertNever, type ClientCommand } from '@fintech/shared';
+import { assertNever, type ClientCommand, type CommandReply } from '@fintech/shared';
 import { MARKET_DATA_PROVIDER, type MarketDataProvider } from '../market/market-data-provider.js';
 import type { ClientConnection } from './client-connection.js';
 import { ConnectionRegistry } from './connection-registry.js';
 import { MarketEventPublisher } from './market-event-publisher.js';
 
 /**
- * Business side of the protocol: what each (already validated) command does.
+ * Business side of the protocol: what each (already validated) command does, and what it
+ * ANSWERS. The return value becomes the ack's data (see RealtimeGateway).
+ *
+ * Socket.IO migration: commands used to answer with a separate event that copied the
+ * requestId (SUBSCRIBED, ECHO, PONG, REPLAY_COMPLETE...). Now they just return a value.
  * No sockets, no JSON here, so it can be tested without a network.
  */
 @Injectable()
@@ -17,61 +21,39 @@ export class CommandHandler {
     private readonly publisher: MarketEventPublisher,
   ) {}
 
-  handle(connection: ClientConnection, command: ClientCommand): void {
+  handle(
+    connection: ClientConnection,
+    command: ClientCommand,
+  ): CommandReply<ClientCommand['type']> {
     switch (command.type) {
       case 'SUBSCRIBE':
-        for (const symbol of command.payload.symbols) connection.subscriptions.add(symbol);
-        connection.send('SUBSCRIBED', {
-          requestId: command.requestId,
-          subscriptions: subscriptionsOf(connection),
-        });
-        return;
+        connection.join(command.payload.symbols);
+        return { subscriptions: connection.subscriptions };
       case 'UNSUBSCRIBE':
-        for (const symbol of command.payload.symbols) connection.subscriptions.delete(symbol);
-        connection.send('UNSUBSCRIBED', {
-          requestId: command.requestId,
-          subscriptions: subscriptionsOf(connection),
-        });
-        return;
+        connection.leave(command.payload.symbols);
+        return { subscriptions: connection.subscriptions };
       case 'ECHO':
-        connection.send('ECHO', { requestId: command.requestId, text: command.payload.text });
-        return;
+        return { text: command.payload.text };
       case 'SET_RATE':
         this.provider.setRate(command.payload.rate);
-        // The rate is GLOBAL (one engine), so every client learns about it. Only the
-        // sender's copy carries its requestId: that copy is the reply to its command.
+        // The rate is GLOBAL (one engine), so every client learns about it, the sender too.
         for (const other of this.registry.all()) {
-          other.send('SIMULATOR_STATUS', {
-            rate: this.provider.rate,
-            ...(other === connection ? { requestId: command.requestId } : {}),
-          });
+          other.send('SIMULATOR_STATUS', { rate: this.provider.rate });
         }
-        return;
+        return { rate: this.provider.rate };
       case 'PING':
-        // App-level heartbeat (Lesson 04). The requestId lets the client match it and measure RTT.
-        connection.send('PONG', { requestId: command.requestId });
-        return;
+        // Only for the RTT shown in the debug panel. Liveness is Engine.IO's heartbeat.
+        return { serverTime: new Date().toISOString() };
       case 'DEBUG_DROP_CONNECTION':
-        // Debug only: no reply, no close frame. The client must notice and reconnect by itself.
-        connection.terminate();
-        return;
+        // After the ack has been written: closing first would lose the answer.
+        setImmediate(() => connection.dropTransport());
+        return {};
       case 'RESYNC':
-        // Lesson 05: replay from the buffer if possible. Lesson 06: otherwise REPLAY_UNAVAILABLE.
-        this.publisher.resync(
-          connection,
-          command.payload.symbol,
-          command.payload.fromSeq,
-          command.requestId,
-        );
-        return;
+        // Lesson 05: replays the frames now, answers 'replayed' or 'unavailable'.
+        return this.publisher.resync(connection, command.payload.symbol, command.payload.fromSeq);
       default:
-        // Adding a command to the shared union without handling it here is a compile error.
-        assertNever(command);
+        // Adding a command to the shared map without handling it here is a compile error.
+        return assertNever(command);
     }
   }
-}
-
-/** Stable order (SYMBOLS order), so the reply does not depend on Set insertion order. */
-function subscriptionsOf(connection: ClientConnection) {
-  return SYMBOLS.filter((symbol) => connection.subscriptions.has(symbol));
 }

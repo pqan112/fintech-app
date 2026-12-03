@@ -53,11 +53,6 @@ body {
 }
 
 .badge-resyncing,
-.badge-frozen {
-  background: #3b82f633;
-  color: #60a5fa;
-}
-
 .badge-connected {
   background: #0ecb8133;
   color: #0ecb81;

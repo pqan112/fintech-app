@@ -1,103 +1,75 @@
-import type { AddressInfo } from 'node:net';
-import type { INestApplication } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
-import { parseServerEvent, ServerMetricsResponseSchema, type ServerEvent } from '@fintech/shared';
+import { ServerMetricsResponseSchema } from '@fintech/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import WebSocket from 'ws';
 import { RATE_LIMIT_CLOSE_AFTER } from './client-connection.js';
-import { RealtimeModule } from './realtime.module.js';
-import { createWsAdapter, MAX_FRAME_BYTES } from './ws-adapter.js';
+import { MAX_FRAME_BYTES } from './socket-io-adapter.js';
+import { startTestApp } from './testing/io-test-app.js';
 
 /**
- * Lesson 14: the defences at the edge, against a real Nest app and real sockets.
- * Uses the `ws` client (not the global WebSocket) because it can set the Origin header,
- * which is exactly what a page on another site would send.
+ * Lesson 14: the defences at the edge, after the Socket.IO migration.
+ * The Node client sets the Origin header itself (extraHeaders), exactly what a page on
+ * another site would send.
  */
-describe('realtime security (Lesson 14)', () => {
-  let app: INestApplication;
-  let url: string;
-  let http: string;
-  const sockets: WebSocket[] = [];
-
+describe('realtime security (Lesson 14, Socket.IO)', () => {
+  let t: Awaited<ReturnType<typeof startTestApp>>;
   beforeEach(async () => {
-    const moduleRef = await Test.createTestingModule({ imports: [RealtimeModule] }).compile();
-    app = moduleRef.createNestApplication({ logger: false });
-    app.useWebSocketAdapter(createWsAdapter(app, new Set(['http://localhost:5173'])));
-    await app.listen(0);
-    const { port } = app.getHttpServer().address() as AddressInfo;
-    url = `ws://127.0.0.1:${port}/ws`;
-    http = `http://127.0.0.1:${port}`;
+    t = await startTestApp(new Set(['http://localhost:5173']));
   });
-
   afterEach(async () => {
-    for (const s of sockets.splice(0)) s.terminate();
-    await app.close();
+    await t.close();
   });
-
-  function open(origin?: string) {
-    const socket = new WebSocket(url, origin ? { origin } : {});
-    sockets.push(socket);
-    const events: ServerEvent[] = [];
-    socket.on('message', (data) => {
-      const parsed = parseServerEvent(String(data));
-      if (parsed.ok) events.push(parsed.value);
-    });
-    const closed = new Promise<number>((resolve) => socket.on('close', (code) => resolve(code)));
-    const opened = new Promise<void>((resolve, reject) => {
-      socket.on('open', () => resolve());
-      socket.on('unexpected-response', (_req, res) => reject(new Error(`HTTP ${res.statusCode}`)));
-      socket.on('error', () => undefined);
-    });
-    return { socket, events, opened, closed };
-  }
 
   const metrics = async () =>
-    ServerMetricsResponseSchema.parse(await (await fetch(`${http}/metrics`)).json());
+    ServerMetricsResponseSchema.parse(await (await fetch(`${t.http}/metrics`)).json());
 
-  it('a page from a foreign Origin never gets a socket (HTTP 401 on upgrade)', async () => {
-    const evil = open('http://evil.example');
-    await expect(evil.opened).rejects.toThrow('HTTP 401');
+  it('a page from a foreign Origin never gets a socket (allowRequest refuses the handshake)', async () => {
+    const evil = t.open({ origin: 'http://evil.example' });
+    await expect(evil.connected).rejects.toThrow();
     expect((await metrics()).totals.originRejected).toBe(1);
   });
 
   it('the allowed Origin, and non-browser clients (no Origin), connect', async () => {
-    await open('http://localhost:5173').opened;
-    await open().opened;
+    await t.connect({ origin: 'http://localhost:5173' });
+    await t.connect();
     expect((await metrics()).connections).toBe(2);
   });
 
-  it('flood: about one burst of replies, ONE RATE_LIMITED error, then close 1008', async () => {
-    const client = open();
-    await client.opened;
-    const frame = JSON.stringify({ type: 'PING', requestId: 'p', payload: {} });
-    for (let i = 0; i < 40 + RATE_LIMIT_CLOSE_AFTER + 10; i++) client.socket.send(frame);
-    expect(await client.closed).toBe(1008);
-    const pongs = client.events.filter((e) => e.type === 'PONG').length;
-    const errors = client.events.filter((e) => e.type === 'ERROR');
-    expect(pongs).toBeGreaterThanOrEqual(40);
-    expect(pongs).toBeLessThan(50); // a few tokens may refill while the loop runs
-    expect(errors.map((e) => e.type === 'ERROR' && e.payload.code)).toEqual(['RATE_LIMITED']);
+  it('flood: one burst answered, ONE RATE_LIMITED ack, then "io server disconnect"', async () => {
+    const client = await t.connect();
+    const acks: unknown[] = [];
+    for (let i = 0; i < 40 + RATE_LIMIT_CLOSE_AFTER + 10; i++) {
+      // Plain emit with a callback: emitWithAck would reject on the silent refusals.
+      client.socket.emit('ECHO', { text: `spam ${i}` }, (ack: unknown) => acks.push(ack));
+    }
+    // Server-side disconnect: Socket.IO's client will NOT reconnect by itself.
+    expect(await client.disconnected).toBe('io server disconnect');
+    const ok = acks.filter((a) => (a as { ok: boolean }).ok).length;
+    const limited = acks.filter((a) => !(a as { ok: boolean }).ok);
+    expect(ok).toBeGreaterThanOrEqual(40);
+    expect(ok).toBeLessThan(50); // a few tokens may refill while the loop runs
+    expect(limited).toEqual([
+      { ok: false, error: expect.objectContaining({ code: 'RATE_LIMITED' }) },
+    ]);
     const m = await metrics();
     expect(m.totals.rateLimitCloses).toBe(1);
     expect(m.totals.rateLimited).toBeGreaterThanOrEqual(RATE_LIMIT_CLOSE_AFTER);
   });
 
-  it('a frame bigger than 16 KB is refused by ws itself: close 1009, never parsed', async () => {
-    const client = open();
-    await client.opened;
-    client.socket.send('x'.repeat(MAX_FRAME_BYTES + 1));
-    expect(await client.closed).toBe(1009);
+  it('a message bigger than 16 KB is refused by Engine.IO itself: connection closed, never parsed', async () => {
+    const client = await t.connect();
+    client.socket.emit('ECHO', { text: 'x'.repeat(MAX_FRAME_BYTES + 1) });
+    expect(await client.disconnected).toBe('transport close');
+    expect((await metrics()).totals.framesIn).toBe(0);
   });
 
-  it('/metrics counts frames and exposes event loop lag and memory', async () => {
-    const client = open();
-    await client.opened;
-    client.socket.send('not json');
+  it('/metrics counts packets, rejections, event loop lag and memory', async () => {
+    const client = await t.connect();
+    const raw: unknown = await client.socket.timeout(2000).emitWithAck('NOPE', {});
+    expect(raw).toMatchObject({ ok: false });
     await new Promise((resolve) => setTimeout(resolve, 50));
     const m = await metrics();
     expect(m.totals.framesIn).toBe(1);
-    expect(m.totals.rejected).toEqual({ INVALID_JSON: 1 });
-    expect(m.totals.framesOut).toBeGreaterThanOrEqual(3); // WELCOME, SIMULATOR_STATUS, ERROR
+    expect(m.totals.rejected).toEqual({ UNSUPPORTED_TYPE: 1 });
+    expect(m.totals.framesOut).toBeGreaterThanOrEqual(3); // WELCOME, SIMULATOR_STATUS, the ack
     expect(m.memory.rssMb).toBeGreaterThan(0);
   });
 });

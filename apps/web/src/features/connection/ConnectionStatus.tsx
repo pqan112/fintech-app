@@ -1,7 +1,7 @@
 import { useConnectionStore } from '../../store/connection-store';
 import { useMetrics, useRenderCount } from '../../store/metrics-store';
 
-/** Socket state. Re-renders when the ConnectionManager snapshot changes (state, RTT, retry). */
+/** Socket state. Re-renders when the SocketClient snapshot changes (state, RTT, attempts). */
 export function ConnectionStatus() {
   useRenderCount('ConnectionStatus');
   const conn = useConnectionStore((s) => s.connection);
@@ -9,18 +9,12 @@ export function ConnectionStatus() {
     <>
       <p>
         Status: <span className={`badge badge-${conn.state.toLowerCase()}`}>{conn.state}</span>
-        {conn.frozen && <span className="badge badge-frozen"> FROZEN</span>}
-        {conn.lastClose && (
-          <span className="muted">
-            {' '}
-            last close: {conn.lastClose.code} {conn.lastClose.reason}{' '}
-            {conn.lastClose.wasClean ? '(clean)' : '(abnormal)'}
-          </span>
+        {conn.lastDisconnect && (
+          <span className="muted"> last disconnect: {conn.lastDisconnect}</span>
         )}
       </p>
       <p className="muted">
-        reconnects: {conn.reconnectCount} · failed attempts: {conn.attempt} · next retry:{' '}
-        {conn.nextRetryInMs !== null ? `${conn.nextRetryInMs} ms` : '—'} · RTT:{' '}
+        reconnects: {conn.reconnectCount} · reconnect attempt: {conn.attempt} · RTT:{' '}
         {conn.rttMs !== null ? `${conn.rttMs} ms` : '—'}
       </p>
     </>

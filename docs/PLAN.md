@@ -6,7 +6,7 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 ## Trạng thái hiện tại
 
 - **Lesson đang làm:** — (Lesson 14 xong, chờ commit; đã hết 14 lesson)
-- **Lesson tiếp theo:** — (hết roadmap; tiếp theo: PR riêng migrate app chính sang Socket.IO)
+- **Lesson tiếp theo:** — (hết roadmap). Đang làm: migrate sang Socket.IO trên branch `refactor/socketio` ([doc](lessons/migration-socketio.md)), chờ review.
 - **Chạy app:** `pnpm db:up` (lần đầu thêm `pnpm db:seed` cho lịch sử giao dịch) (Postgres ở cổng **5433**) → `pnpm dev` → web http://localhost:5173, api http://localhost:4000/api, ws ws://localhost:4000/ws
 
 ## Roadmap
@@ -30,6 +30,26 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 | 14  | Production considerations + final review                       | ✅ done    | [L14](lessons/lesson-14-production.md) · [11](fintech/11-production-considerations.md)                                           |           |
 
 ## Nhật ký
+
+### 2026-12-02 — Migration Socket.IO (branch `refactor/socketio`)
+
+**Đã làm**
+
+- Mỗi lệnh là một event + ack, server push qua một event `'event'`. Room cho subscription. `SocketClient` thay `WsClient` + `ConnectionManager`. Lệnh offline bị từ chối ngay.
+- Test api 121, web 141 (server Socket.IO thật). Smoke test trên api thật pass.
+- Số dòng: 13 202 → 12 918. Client transport 481 → 338. Server realtime 466 → 556.
+
+**Quyết định quan trọng**
+
+- Một lệnh một event + ack (bạn chọn). Tắt `connectionStateRecovery`. Giữ seq, replay, snapshot, zod.
+
+**Câu hỏi của user trong buổi học**
+
+- Socket.IO có làm code ngắn hơn không: client có, server không, phần seq giữ nguyên.
+
+**Chưa làm / để sau**
+
+- Đo bundle trước/sau (sau migrate: JS gzip 140.6 KB).
 
 ### 2026-12-02 — Lesson 14
 

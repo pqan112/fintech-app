@@ -1,6 +1,6 @@
 # Fintech Realtime Lab
 
-Learning project: a crypto trading dashboard used to study real-time web architecture (native WebSocket, sequencing and replay, external stores, rendering performance, requestAnimationFrame). All market data is simulated in mock mode.
+Learning project: a crypto trading dashboard used to study real-time web architecture (WebSocket via Socket.IO, sequencing and replay, external stores, rendering performance, requestAnimationFrame). All market data is simulated in mock mode.
 
 ## Structure
 
@@ -16,14 +16,14 @@ docs/            PLAN.md, lessons/ (per lesson), fintech/ (per topic)
 ```text
 apps/web (React + Vite)
   components ← selectors ← Zustand stores ← rAF/throttled flush
-  StreamSync (seq, gap, RESYNC, REST snapshot) ← ConnectionManager (backoff, heartbeat) ← WsClient (zod)
-        │ WebSocket /ws                         │ REST /api (snapshot, orders, transactions, metrics)
+  StreamSync (seq, gap, RESYNC, REST snapshot) ← SocketClient (socket.io-client: reconnect, acks; zod)
+        │ Socket.IO /ws                         │ REST /api (snapshot, orders, transactions, metrics)
 apps/api (NestJS)
-  ws-adapter (Origin, maxPayload) → RealtimeGateway (rate limit → zod) → CommandHandler
-  MockMarketDataProvider → MarketEventPublisher (seq + ring buffer) → ClientConnection (slow consumer)
+  socket-io-adapter (Origin, size limit, heartbeat) → RealtimeGateway (rate limit → zod) → CommandHandler
+  MockMarketDataProvider → MarketEventPublisher (seq + ring buffer) → rooms (slow consumers skipped)
   OrdersService / TransactionsService → PostgreSQL (Prisma)
   ServerMetrics: GET /api/metrics, GET /api/health, GET /api/health/ready
-packages/shared  zod contracts (WebSocket events, commands, REST responses)
+packages/shared  zod contracts (pushed events, commands + acks, REST responses)
 ```
 
 Full review and what production would still need: [docs/fintech/11-production-considerations.md](docs/fintech/11-production-considerations.md).

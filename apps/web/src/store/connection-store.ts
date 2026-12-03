@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { MarketRate, MarketSymbol } from '@fintech/shared';
-import { INITIAL_SNAPSHOT, type ConnectionSnapshot } from '../realtime/connection-manager';
+import { INITIAL_SNAPSHOT, type ConnectionSnapshot } from '../realtime/socket-client';
 import { DEFAULT_FLUSH_MODE, type FlushMode } from '../realtime/flush-scheduler';
 
 export interface LogEntry {
@@ -63,9 +63,5 @@ export const connectionActions = {
 // so the buttons re-render on CONNECTED ↔ not CONNECTED, not on every RTT update.
 /** Commands need a usable socket. RESYNCING is open too, but the app is not live yet. */
 export const useIsOpen = () => useConnectionStore((s) => s.connection.state === 'CONNECTED');
-export const useHasSocket = () =>
-  useConnectionStore(
-    (s) => s.connection.state === 'CONNECTED' || s.connection.state === 'RESYNCING',
-  );
 export const useIsSubscribed = (symbol: MarketSymbol) =>
   useConnectionStore((s) => s.subscriptions.includes(symbol));

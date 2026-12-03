@@ -10,7 +10,7 @@ I use Claude Code to implement, but I must understand everything. Never blindly 
 
 - Monorepo: pnpm workspaces — `apps/web`, `apps/api`, `packages/shared`, `docs/`
 - Frontend: React + TypeScript + Vite + Zustand + useSyncExternalStore. React Router only if needed. **No Next.js.**
-- Backend: NestJS + TypeScript + native WebSocket (`@nestjs/platform-ws` / `ws`). **No Socket.IO** until Lesson 13.
+- Backend: NestJS + TypeScript + Socket.IO (`@nestjs/platform-socket.io`). Lessons 01–14 were built on native WebSocket (`ws`); the app moved to Socket.IO after Lesson 14 (see `docs/lessons/migration-socketio.md`). seq, replay and zod validation stay ours.
 - DB: PostgreSQL (Docker) + **Prisma** (introduced in Lesson 06)
 - Tests: **Vitest** everywhere. Api tests compile with SWC (`unplugin-swc`) for decorator metadata. Jest was dropped because Nest 12 is ESM-only.
 - TypeScript pinned `~6.0` (typescript-eslint does not support TS 7 yet)

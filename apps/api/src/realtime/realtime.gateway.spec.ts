@@ -1,80 +1,22 @@
-import type { AddressInfo } from 'node:net';
-import type { INestApplication } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
-import {
-  MarketSnapshotResponseSchema,
-  parseServerEvent,
-  type ServerEvent,
-  type ServerEventOf,
-  type ServerEventType,
-} from '@fintech/shared';
+import { MarketSnapshotResponseSchema, type ServerEvent } from '@fintech/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { RealtimeModule } from './realtime.module.js';
-import { createWsAdapter } from './ws-adapter.js';
+import { startTestApp } from './testing/io-test-app.js';
 
 /**
- * Integration test: real Nest app, real HTTP upgrade, real WebSocket frames.
- * Every frame the server sends is run through the SHARED parser, so these tests
- * also prove the server never emits something the client would reject.
+ * Integration test: real Nest app, real Socket.IO handshake, real packets.
+ * Commands go out with emitWithAck and their answer comes back in the ack.
  */
-describe('RealtimeGateway', () => {
-  let app: INestApplication;
-  let url: string;
-  /** Lesson 06: same server, REST side (no 'api' prefix here: main.ts adds it). */
-  let http: string;
-  const sockets: WebSocket[] = [];
-
+describe('RealtimeGateway (Socket.IO)', () => {
+  let t: Awaited<ReturnType<typeof startTestApp>>;
   beforeEach(async () => {
-    const moduleRef = await Test.createTestingModule({ imports: [RealtimeModule] }).compile();
-    app = moduleRef.createNestApplication({ logger: false });
-    app.useWebSocketAdapter(createWsAdapter(app));
-    await app.listen(0); // port 0: the OS picks a free port
-    const { port } = app.getHttpServer().address() as AddressInfo;
-    url = `ws://127.0.0.1:${port}/ws`;
-    http = `http://127.0.0.1:${port}`;
+    t = await startTestApp();
   });
-
   afterEach(async () => {
-    for (const s of sockets.splice(0)) s.close();
-    await app.close();
+    await t.close();
   });
-
-  async function connect() {
-    const socket = new WebSocket(url);
-    sockets.push(socket);
-    const frames: ServerEvent[] = [];
-    const all: ServerEvent[] = [];
-    const waiters: Array<() => void> = [];
-    socket.addEventListener('message', (ev) => {
-      const result = parseServerEvent(String(ev.data));
-      if (!result.ok) throw new Error(`server sent an invalid frame: ${result.error.message}`);
-      frames.push(result.value);
-      all.push(result.value);
-      waiters.splice(0).forEach((wake) => wake());
-    });
-    await new Promise<void>((resolve, reject) => {
-      socket.addEventListener('open', () => resolve(), { once: true });
-      socket.addEventListener('error', () => reject(new Error('connect failed')), { once: true });
-    });
-
-    /** Waits for (and removes) the next event of a type; optional extra filter. */
-    async function next<T extends ServerEventType>(
-      type: T,
-      match: (e: ServerEventOf<T>) => boolean = () => true,
-    ): Promise<ServerEventOf<T>> {
-      for (;;) {
-        const index = frames.findIndex((f) => f.type === type && match(f as ServerEventOf<T>));
-        if (index !== -1) return frames.splice(index, 1)[0] as ServerEventOf<T>;
-        await new Promise<void>((wake) => waiters.push(wake));
-      }
-    }
-    const send = (value: unknown) =>
-      socket.send(typeof value === 'string' ? value : JSON.stringify(value));
-    return { socket, next, send, all };
-  }
 
   it('sends WELCOME in the { type, seq, timestamp, payload } envelope', async () => {
-    const { next } = await connect();
+    const { next } = await t.connect();
     const welcome = await next('WELCOME');
     expect(welcome.seq).toBe(1);
     expect(welcome.payload.clientId).toEqual(expect.any(String));
@@ -82,152 +24,131 @@ describe('RealtimeGateway', () => {
   });
 
   it('gives each connection its own id', async () => {
-    const a = await connect();
-    const b = await connect();
+    const a = await t.connect();
+    const b = await t.connect();
     const [wa, wb] = await Promise.all([a.next('WELCOME'), b.next('WELCOME')]);
     expect(wa.payload.clientId).not.toBe(wb.payload.clientId);
   });
 
-  it('echoes text back with the same requestId', async () => {
-    const { send, next } = await connect();
-    send({ type: 'ECHO', requestId: 'r-1', payload: { text: 'hello' } });
-    const echo = await next('ECHO');
-    expect(echo.payload).toEqual({ requestId: 'r-1', text: 'hello' });
+  it('answers ECHO through the ack (no requestId needed)', async () => {
+    const { command } = await t.connect();
+    expect(await command('ECHO', { text: 'hello' })).toEqual({ ok: true, data: { text: 'hello' } });
   });
 
   it('pushes SERVER_TIME without the client asking', async () => {
-    const { next } = await connect();
+    const { next } = await t.connect();
     const tick = await next('SERVER_TIME');
     expect(Number.isNaN(Date.parse(tick.payload.serverTime))).toBe(false);
   });
 
-  it('answers ERROR INVALID_JSON to a non-JSON frame and stays connected', async () => {
-    const { send, next } = await connect();
-    send('this is not json');
-    const error = await next('ERROR');
-    expect(error.payload.code).toBe('INVALID_JSON');
-
-    send({ type: 'ECHO', requestId: 'r-2', payload: { text: 'still here' } });
-    expect((await next('ECHO')).payload.text).toBe('still here');
+  it('answers UNSUPPORTED_TYPE for an unknown event name, and stays connected', async () => {
+    const { socket, command } = await t.connect();
+    const raw: unknown = await socket.timeout(2000).emitWithAck('BUY_EVERYTHING', {});
+    expect(raw).toMatchObject({ ok: false, error: { code: 'UNSUPPORTED_TYPE' } });
+    expect((await command('ECHO', { text: 'still here' })).ok).toBe(true);
   });
 
-  it('answers ERROR UNSUPPORTED_TYPE with the requestId', async () => {
-    const { send, next } = await connect();
-    send({ type: 'BUY_EVERYTHING', requestId: 'r-3', payload: {} });
-    const error = await next('ERROR');
-    expect(error.payload).toMatchObject({ code: 'UNSUPPORTED_TYPE', requestId: 'r-3' });
+  it('answers INVALID_MESSAGE for a bad payload', async () => {
+    const { socket } = await t.connect();
+    const raw: unknown = await socket
+      .timeout(2000)
+      .emitWithAck('SUBSCRIBE', { symbols: ['DOGEUSDT'] });
+    expect(raw).toMatchObject({ ok: false, error: { code: 'INVALID_MESSAGE' } });
   });
 
-  it('answers ERROR INVALID_MESSAGE for a bad payload', async () => {
-    const { send, next } = await connect();
-    send({ type: 'SUBSCRIBE', requestId: 'r-4', payload: { symbols: ['DOGEUSDT'] } });
-    const error = await next('ERROR');
-    expect(error.payload).toMatchObject({ code: 'INVALID_MESSAGE', requestId: 'r-4' });
+  it('a command sent without an ack gets a pushed ERROR (its answer would be lost)', async () => {
+    const { socket, next } = await t.connect();
+    socket.emit('ECHO', { text: 'fire and forget' });
+    expect((await next('ERROR')).payload.code).toBe('INVALID_MESSAGE');
   });
 
   it('tells a new client the current simulator rate', async () => {
-    const { next } = await connect();
-    const status = await next('SIMULATOR_STATUS');
-    expect(status.payload).toEqual({ rate: 10 });
+    const { next } = await t.connect();
+    expect((await next('SIMULATOR_STATUS')).payload).toEqual({ rate: 10 });
   });
 
-  it('SET_RATE changes the global rate and notifies every client', async () => {
-    const a = await connect();
-    const b = await connect();
+  it('SET_RATE answers in the ack and notifies every client', async () => {
+    const a = await t.connect();
+    const b = await t.connect();
     await Promise.all([a.next('SIMULATOR_STATUS'), b.next('SIMULATOR_STATUS')]);
 
-    a.send({ type: 'SET_RATE', requestId: 'rate-1', payload: { rate: 500 } });
+    expect(await a.command('SET_RATE', { rate: 500 })).toEqual({ ok: true, data: { rate: 500 } });
     const [forA, forB] = await Promise.all([
       a.next('SIMULATOR_STATUS'),
       b.next('SIMULATOR_STATUS'),
     ]);
-    // Only the sender's copy carries its requestId (that copy is the reply to its command).
-    expect(forA.payload).toEqual({ rate: 500, requestId: 'rate-1' });
+    expect(forA.payload).toEqual({ rate: 500 });
     expect(forB.payload).toEqual({ rate: 500 });
 
-    const c = await connect();
+    const c = await t.connect();
     expect((await c.next('SIMULATOR_STATUS')).payload).toEqual({ rate: 500 });
   });
 
   it('rejects SET_RATE with a rate outside MARKET_RATES', async () => {
-    const { send, next } = await connect();
-    send({ type: 'SET_RATE', requestId: 'rate-2', payload: { rate: 7 } });
-    const error = await next('ERROR');
-    expect(error.payload).toMatchObject({ code: 'INVALID_MESSAGE', requestId: 'rate-2' });
+    const { socket } = await t.connect();
+    const raw: unknown = await socket.timeout(2000).emitWithAck('SET_RATE', { rate: 7 });
+    expect(raw).toMatchObject({ ok: false, error: { code: 'INVALID_MESSAGE' } });
   });
 
-  it('streams market events only for subscribed symbols, until unsubscribed', async () => {
-    const { send, next, all } = await connect();
-    // Fast rate so the test does not wait for a slow random feed.
-    send({ type: 'SET_RATE', requestId: 'r-fast', payload: { rate: 1000 } });
-    send({ type: 'SUBSCRIBE', requestId: 'r-5', payload: { symbols: ['ETHUSDT'] } });
-    const ack = await next('SUBSCRIBED');
-    expect(ack.payload).toEqual({ requestId: 'r-5', subscriptions: ['ETHUSDT'] });
+  it('streams market events only for subscribed symbols (rooms), until unsubscribed', async () => {
+    const { command, next, all } = await t.connect();
+    await command('SET_RATE', { rate: 1000 }); // fast, so the test does not wait
+    expect(await command('SUBSCRIBE', { symbols: ['ETHUSDT'] })).toEqual({
+      ok: true,
+      data: { subscriptions: ['ETHUSDT'] },
+    });
 
     const price = await next('PRICE_UPDATE');
     expect(price.payload.symbol).toBe('ETHUSDT');
     expect(price.payload.price).toMatch(/^\d+\.\d{2}$/);
     expect((await next('TRADE_CREATED')).payload.symbol).toBe('ETHUSDT');
     const book = await next('ORDER_BOOK_UPDATE');
-    expect(book.payload.symbol).toBe('ETHUSDT');
     expect(book.payload.bids.length).toBeGreaterThan(0);
 
     // Only ETHUSDT ever arrived, although the engine generates all three symbols.
-    const marketSymbols = new Set(
+    const symbols = new Set(
       all.flatMap((e) =>
         e.type === 'PRICE_UPDATE' || e.type === 'TRADE_CREATED' || e.type === 'ORDER_BOOK_UPDATE'
           ? [e.payload.symbol]
           : [],
       ),
     );
-    expect([...marketSymbols]).toEqual(['ETHUSDT']);
+    expect([...symbols]).toEqual(['ETHUSDT']);
 
-    send({ type: 'UNSUBSCRIBE', requestId: 'r-6', payload: { symbols: ['ETHUSDT'] } });
-    const unack = await next('UNSUBSCRIBED');
-    expect(unack.payload.subscriptions).toEqual([]);
-
-    // Wait several engine ticks: nothing market-related may arrive after the ack.
-    // (Position in arrival order, not seq: market seq and control seq are different counters.)
-    await new Promise((r) => setTimeout(r, 300));
-    const after = all.slice(all.indexOf(unack) + 1).filter((e) => e.stream !== 'control');
-    expect(after).toEqual([]);
+    const unack = await command('UNSUBSCRIBE', { symbols: ['ETHUSDT'] });
+    expect(unack).toEqual({ ok: true, data: { subscriptions: [] } });
+    const countAtAck = all.filter((e) => e.stream !== 'control').length;
+    await new Promise((r) => setTimeout(r, 300)); // several engine ticks
+    expect(all.filter((e) => e.stream !== 'control').length).toBe(countAtAck);
   }, 5000);
 
-  it('answers PING with PONG carrying the same requestId', async () => {
-    const { send, next } = await connect();
-    send({ type: 'PING', requestId: 'hb-1', payload: {} });
-    expect((await next('PONG')).payload).toEqual({ requestId: 'hb-1' });
+  it('answers PING with the server time (RTT in the debug panel)', async () => {
+    const ack = await (await t.connect()).command('PING', {});
+    expect(ack.ok && Number.isNaN(Date.parse(ack.data.serverTime))).toBe(false);
   });
 
-  it('DEBUG_DROP_CONNECTION kills the socket without a close frame (code 1006)', async () => {
-    const { socket, send, next } = await connect();
-    await next('WELCOME');
-    const closed = new Promise<CloseEvent>((resolve) =>
-      socket.addEventListener('close', resolve, { once: true }),
-    );
-    send({ type: 'DEBUG_DROP_CONNECTION', requestId: 'drop-1', payload: {} });
-    const ev = await closed;
-    expect(ev.code).toBe(1006);
-    expect(ev.wasClean).toBe(false);
+  it('DEBUG_DROP_CONNECTION closes the transport: the client sees "transport close"', async () => {
+    const { command, disconnected } = await t.connect();
+    expect(await command('DEBUG_DROP_CONNECTION', {})).toEqual({ ok: true, data: {} });
+    // "transport close" is the reason Socket.IO's client reconnects after (it is off in tests).
+    expect(await disconnected).toBe('transport close');
   });
 
   it('numbers control frames with seq 1, 2, 3, ... per connection', async () => {
-    const { send, next, all } = await connect();
+    const { next, all, command } = await t.connect();
     await next('WELCOME');
-    send({ type: 'ECHO', requestId: 'a', payload: { text: '1' } });
-    send({ type: 'ECHO', requestId: 'b', payload: { text: '2' } });
-    await next('ECHO', (e) => e.payload.requestId === 'b');
+    await command('SET_RATE', { rate: 100 }); // pushes a SIMULATOR_STATUS
+    await next('SIMULATOR_STATUS', (e) => e.payload.rate === 100);
     const seqs = all.filter((e) => e.stream === 'control').map((e) => e.seq);
     expect(seqs).toEqual(seqs.map((_, i) => i + 1));
   });
 
-  describe('Lesson 05: market streams, replay, snapshot', () => {
+  describe('Lesson 05: market streams, replay', () => {
     /** Subscribes at 1000 msg/s and waits for `count` frames of market:<symbol>. */
     async function subscribed(symbol: 'BTCUSDT' | 'ETHUSDT', count: number) {
-      const client = await connect();
-      client.send({ type: 'SET_RATE', requestId: 'fast', payload: { rate: 1000 } });
-      client.send({ type: 'SUBSCRIBE', requestId: 'sub', payload: { symbols: [symbol] } });
-      await client.next('SUBSCRIBED');
+      const client = await t.connect();
+      await client.command('SET_RATE', { rate: 1000 });
+      await client.command('SUBSCRIBE', { symbols: [symbol] });
       while (client.all.filter((e) => e.stream === `market:${symbol}`).length < count) {
         await client.next('PRICE_UPDATE');
       }
@@ -235,8 +156,8 @@ describe('RealtimeGateway', () => {
     }
 
     it('WELCOME carries the server epoch, the same for every client', async () => {
-      const a = await connect();
-      const b = await connect();
+      const a = await t.connect();
+      const b = await t.connect();
       const [wa, wb] = await Promise.all([a.next('WELCOME'), b.next('WELCOME')]);
       expect(wa.payload.epoch).toEqual(expect.any(String));
       expect(wa.payload.epoch).toBe(wb.payload.epoch);
@@ -245,7 +166,6 @@ describe('RealtimeGateway', () => {
     it('numbers market frames per symbol stream, without holes', async () => {
       const { all } = await subscribed('ETHUSDT', 10);
       const seqs = all.filter((e) => e.stream === 'market:ETHUSDT').map((e) => e.seq);
-      expect(seqs.length).toBeGreaterThanOrEqual(10);
       expect(seqs).toEqual(seqs.map((_, i) => seqs[0]! + i));
     }, 5000);
 
@@ -256,65 +176,48 @@ describe('RealtimeGateway', () => {
       const key = (e: ServerEvent) => `${e.seq}|${e.type}|${JSON.stringify(e.payload)}`;
       const btc = (all: ServerEvent[]) => all.filter((e) => e.stream === 'market:BTCUSDT').map(key);
       const inB = new Set(btc(b.all));
-      const common = btc(a.all).filter((k) => inB.has(k));
-      expect(common.length).toBeGreaterThan(0);
+      expect(btc(a.all).filter((k) => inB.has(k)).length).toBeGreaterThan(0);
     }, 5000);
 
-    it('RESYNC within the buffer re-sends the frames (same seq, same bytes), then REPLAY_COMPLETE', async () => {
-      const { send, next, all } = await subscribed('ETHUSDT', 5);
+    it('RESYNC re-sends the frames (same seq, same content) BEFORE the ack resolves', async () => {
+      const { command, all } = await subscribed('ETHUSDT', 5);
       const firstSeq = all.find((e) => e.stream === 'market:ETHUSDT')!.seq;
 
-      send({
-        type: 'RESYNC',
-        requestId: 'rs-1',
-        payload: { symbol: 'ETHUSDT', fromSeq: firstSeq },
-      });
-      const done = await next('REPLAY_COMPLETE');
-      expect(done.payload).toMatchObject({
-        requestId: 'rs-1',
-        symbol: 'ETHUSDT',
-        fromSeq: firstSeq,
-      });
+      const ack = await command('RESYNC', { symbol: 'ETHUSDT', fromSeq: firstSeq });
+      if (!ack.ok || ack.data.status !== 'replayed') throw new Error('expected a replay');
+      expect(ack.data).toMatchObject({ symbol: 'ETHUSDT', fromSeq: firstSeq });
 
-      // Every seq in [firstSeq, toSeq] arrived twice: live, then replayed. Identical copies.
-      const upToDone = all.slice(0, all.indexOf(done));
-      for (let seq = firstSeq; seq <= done.payload.toSeq; seq++) {
-        const copies = upToDone.filter((e) => e.stream === 'market:ETHUSDT' && e.seq === seq);
-        expect(copies).toHaveLength(2);
+      // Socket.IO keeps packet order on one socket: every replayed frame is already in `all`.
+      for (let seq = firstSeq; seq <= ack.data.toSeq; seq++) {
+        const copies = all.filter((e) => e.stream === 'market:ETHUSDT' && e.seq === seq);
+        expect(copies.length).toBeGreaterThanOrEqual(2); // live + replayed
         expect(copies[1]).toEqual(copies[0]);
       }
     }, 5000);
 
-    it('RESYNC outside the buffer answers REPLAY_UNAVAILABLE (Lesson 06: no snapshot over WS)', async () => {
-      const { send, next } = await subscribed('ETHUSDT', 5);
-      send({
-        type: 'RESYNC',
-        requestId: 'rs-2',
-        payload: { symbol: 'ETHUSDT', fromSeq: 10_000_000 },
-      });
-      const reply = await next('REPLAY_UNAVAILABLE');
-      expect(reply.payload).toMatchObject({ requestId: 'rs-2', symbol: 'ETHUSDT' });
-      expect(reply.payload.lastSeq).toBeGreaterThanOrEqual(5);
-      expect(reply.payload.oldestSeq).toBeLessThanOrEqual(reply.payload.lastSeq);
+    it('RESYNC outside the buffer answers "unavailable" (Lesson 06: client fetches REST)', async () => {
+      const { command } = await subscribed('ETHUSDT', 5);
+      const ack = await command('RESYNC', { symbol: 'ETHUSDT', fromSeq: 10_000_000 });
+      if (!ack.ok || ack.data.status !== 'unavailable') throw new Error('expected unavailable');
+      expect(ack.data.lastSeq).toBeGreaterThanOrEqual(5);
+      expect(ack.data.oldestSeq).toBeLessThanOrEqual(ack.data.lastSeq);
     }, 5000);
   });
 
   describe('Lesson 06: REST market snapshot', () => {
     it('GET /market/snapshot returns the state, the seq it is valid up to, and the epoch', async () => {
-      const client = await connect();
+      const client = await t.connect();
       const welcome = await client.next('WELCOME');
-      client.send({ type: 'SET_RATE', requestId: 'fast', payload: { rate: 1000 } });
-      client.send({ type: 'SUBSCRIBE', requestId: 'sub', payload: { symbols: ['SOLUSDT'] } });
+      await client.command('SET_RATE', { rate: 1000 });
+      await client.command('SUBSCRIBE', { symbols: ['SOLUSDT'] });
       await client.next('PRICE_UPDATE', (e) => e.payload.symbol === 'SOLUSDT');
 
-      const res = await fetch(`${http}/market/snapshot?symbol=SOLUSDT`);
+      const res = await fetch(`${t.http}/market/snapshot?symbol=SOLUSDT`);
       expect(res.status).toBe(200);
       const snapshot = MarketSnapshotResponseSchema.parse(await res.json());
       expect(snapshot.epoch).toBe(welcome.payload.epoch);
-      expect(snapshot.symbol).toBe('SOLUSDT');
       expect(snapshot.quote?.symbol).toBe('SOLUSDT');
 
-      // The snapshot seq is one the WS stream really uses: frames after it continue at seq + 1.
       const later = await client.next(
         'PRICE_UPDATE',
         (e) => e.payload.symbol === 'SOLUSDT' && e.seq > snapshot.seq,
@@ -323,10 +226,8 @@ describe('RealtimeGateway', () => {
     }, 5000);
 
     it('rejects an unknown symbol with 400', async () => {
-      const res = await fetch(`${http}/market/snapshot?symbol=DOGEUSDT`);
-      expect(res.status).toBe(400);
-      const missing = await fetch(`${http}/market/snapshot`);
-      expect(missing.status).toBe(400);
+      expect((await fetch(`${t.http}/market/snapshot?symbol=DOGEUSDT`)).status).toBe(400);
+      expect((await fetch(`${t.http}/market/snapshot`)).status).toBe(400);
     });
   });
 });

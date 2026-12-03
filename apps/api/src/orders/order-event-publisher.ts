@@ -40,7 +40,7 @@ export class OrderEventPublisher implements OnModuleInit, OnModuleDestroy {
       timestamp: order.updatedAt,
       payload: order,
     };
-    const frame = JSON.stringify(event); // serialised once, sent to everyone
-    for (const connection of this.registry.all()) connection.sendFrame(frame);
+    // One emit to every socket; Socket.IO encodes it once (was: serialise + loop sendFrame).
+    this.registry.broadcast(event);
   }
 }
