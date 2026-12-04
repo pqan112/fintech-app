@@ -1,6 +1,6 @@
 import { MarketSnapshotResponseSchema, type ServerEvent } from '@fintech/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { startTestApp } from './testing/io-test-app.js';
+import { eventually, startTestApp } from './testing/io-test-app.js';
 
 /**
  * Integration test: real Nest app, real Socket.IO handshake, real packets.
@@ -118,6 +118,7 @@ describe('RealtimeGateway (Socket.IO)', () => {
     const unack = await command('UNSUBSCRIBE', { symbols: ['ETHUSDT'] });
     expect(unack).toEqual({ ok: true, data: { subscriptions: [] } });
     const countAtAck = all.filter((e) => e.stream !== 'control').length;
+    // Negative proof (Lesson 15): a fixed wait is right when proving NOTHING arrives.
     await new Promise((r) => setTimeout(r, 300)); // several engine ticks
     expect(all.filter((e) => e.stream !== 'control').length).toBe(countAtAck);
   }, 5000);
@@ -172,11 +173,13 @@ describe('RealtimeGateway (Socket.IO)', () => {
     it('gives the same event the same seq on every connection (global stream seq)', async () => {
       const a = await subscribed('BTCUSDT', 1);
       const b = await subscribed('BTCUSDT', 1);
-      await new Promise((r) => setTimeout(r, 200));
       const key = (e: ServerEvent) => `${e.seq}|${e.type}|${JSON.stringify(e.payload)}`;
       const btc = (all: ServerEvent[]) => all.filter((e) => e.stream === 'market:BTCUSDT').map(key);
-      const inB = new Set(btc(b.all));
-      expect(btc(a.all).filter((k) => inB.has(k)).length).toBeGreaterThan(0);
+      // Lesson 15: wait until both saw a common frame, instead of a fixed 200 ms.
+      await eventually(() => {
+        const inB = new Set(btc(b.all));
+        expect(btc(a.all).filter((k) => inB.has(k)).length).toBeGreaterThan(0);
+      });
     }, 5000);
 
     it('RESYNC re-sends the frames (same seq, same content) BEFORE the ack resolves', async () => {

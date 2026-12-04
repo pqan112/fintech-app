@@ -17,6 +17,24 @@ import { RealtimeModule } from '../realtime.module.js';
 import { createIoAdapter, SOCKET_PATH } from '../socket-io-adapter.js';
 
 /**
+ * Lesson 15: retries `check` until it stops throwing. Use it to wait for something that WILL
+ * happen (a frame, a counter). A fixed sleep is either too short on a slow CI machine (flaky)
+ * or too long everywhere else (slow). Keep fixed sleeps for proving that something does NOT happen.
+ */
+export async function eventually(check: () => void | Promise<void>, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      await check();
+      return;
+    } catch (err) {
+      if (Date.now() > deadline) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+}
+
+/**
  * Integration-test harness: real Nest app, real Socket.IO server, real socket.io-client.
  * Every pushed frame and every ack is run through the SHARED parsers, so the tests also prove
  * the server never sends something the web client would reject.

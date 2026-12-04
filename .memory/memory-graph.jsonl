@@ -87,6 +87,11 @@
 {"type":"entity","name":"Migration-SocketIO","entityType":"Lesson","observations":["After Lesson 14, branch refactor/socketio, 2026-12-02, commit pending","Commands = one Socket.IO event each + ack; server push = single event \"event\" with seq envelope; rooms for subscriptions","Client transport 481 -> 338 lines; server realtime 466 -> 556; total src 13202 -> 12918","seq/replay/snapshot/zod unchanged; connectionStateRecovery off; offline commands rejected (no send buffer)"]}
 {"type":"entity","name":"SocketIoOnAnyBypassesUse","entityType":"Pitfall","observations":["socket.onAny listeners run BEFORE socket.use middleware: dispatching via onAny bypassed the rate limit. Use socket.on(type) per command"]}
 {"type":"entity","name":"SocketIoNextTickKick","entityType":"Pitfall","observations":["Socket.IO runs listeners on process.nextTick; disconnecting synchronously in middleware drops already-accepted commands. Defer kick with setImmediate"]}
+{"type":"entity","name":"Lesson-15","entityType":"Lesson","observations":["Testing real-time: test layers, mocks, convergence under faults, flaky-test hygiene. Done 2026-12-03 on main, awaiting commit.","Topic doc docs/fintech/12-testing-realtime.md; lesson doc docs/lessons/lesson-15-testing-realtime.md."]}
+{"type":"entity","name":"ConvergenceTesting","entityType":"Concept","observations":["After seeded drop/delay faults, client state must equal server truth; assert final state AND that faults really happened (dropped>0, gaps>0).","apps/web/src/realtime/convergence.test.ts with testing/scripted-market.ts as server truth."]}
+{"type":"entity","name":"Decision-FakeServerNotMockLibrary","entityType":"Decision","observations":["Tests use a real Socket.IO server (fake-io-server.ts) and inject data sources (REST, rAF, faultRandom); never vi.mock socket.io-client.","Why: mocking the library only tests the mock; reconnect, ack and packet order must be real."]}
+{"type":"entity","name":"Decision-EventuallyVsSleep","entityType":"Decision","observations":["eventually() to wait for something that WILL happen; fixed sleep only for negative proof, with a comment.","Why: fixed sleeps are flaky on slow CI or slow everywhere."]}
+{"type":"entity","name":"Pitfall-TailLoss","entityType":"Pitfall","observations":["A dropped LAST frame is invisible until a later frame reveals the gap. Convergence tests must send one clean frame after faults are switched off."]}
 {"type":"relation","from":"Lesson-02","to":"Lesson-01","relationType":"builds on"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Zod-Validation","relationType":"implements"}
 {"type":"relation","from":"Lesson-02","to":"Decision-Own-Protocol-Dispatch","relationType":"implements"}
@@ -177,3 +182,7 @@
 {"type":"relation","from":"Migration-SocketIO","to":"SocketIoOnAnyBypassesUse","relationType":"discovers"}
 {"type":"relation","from":"Migration-SocketIO","to":"SocketIoNextTickKick","relationType":"discovers"}
 {"type":"relation","from":"Migration-SocketIO","to":"Lesson-14","relationType":"follows"}
+{"type":"relation","from":"Lesson-15","to":"ConvergenceTesting","relationType":"implements"}
+{"type":"relation","from":"Lesson-15","to":"Decision-FakeServerNotMockLibrary","relationType":"records"}
+{"type":"relation","from":"Lesson-15","to":"Decision-EventuallyVsSleep","relationType":"records"}
+{"type":"relation","from":"Lesson-15","to":"Pitfall-TailLoss","relationType":"discovers"}

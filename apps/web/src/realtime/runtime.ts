@@ -68,6 +68,8 @@ export interface RealtimeDeps {
   /** Lesson 09: requestAnimationFrame, replaced by a hand-driven one in tests. */
   frames?: FrameApi;
   flushMode?: FlushMode;
+  /** Lesson 15: the debug faults' dice. A seeded one makes a fault test repeatable. */
+  faultRandom?: () => number;
 }
 
 interface Runtime {
@@ -153,7 +155,7 @@ export function startRealtime(deps: RealtimeDeps = {}): () => void {
     if (isOrderStreamEvent(event)) orderSync.handle(event);
     else if (isTransactionStreamEvent(event)) transactionSync.handle(event);
     else streamSync.handle(event);
-  });
+  }, deps.faultRandom);
 
   let previous: ConnectionState = client.getSnapshot().state;
   let previousReason = client.getSnapshot().lastDisconnect;

@@ -5,8 +5,8 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Trạng thái hiện tại
 
-- **Lesson đang làm:** — (Lesson 14 xong, chờ commit; đã hết 14 lesson)
-- **Lesson tiếp theo:** — (hết roadmap). Đang làm: migrate sang Socket.IO trên branch `refactor/socketio` ([doc](lessons/migration-socketio.md)), chờ review.
+- **Lesson đang làm:** — (Lesson 15 xong, chờ commit)
+- **Lesson tiếp theo:** — (hết roadmap). Migration Socket.IO đã merge vào `main` (PR #1).
 - **Chạy app:** `pnpm db:up` (lần đầu thêm `pnpm db:seed` cho lịch sử giao dịch) (Postgres ở cổng **5433**) → `pnpm dev` → web http://localhost:5173, api http://localhost:4000/api, ws ws://localhost:4000/ws
 
 ## Roadmap
@@ -27,9 +27,37 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 | 11  | requestAnimationFrame + chart                                  | ✅ done    | [L11](lessons/lesson-11-raf-chart.md) · [09](fintech/09-request-animation-frame.md)                                              | `e2b4559` |
 | 12  | Cursor pagination + infinite scroll                            | ✅ done    | [L12](lessons/lesson-12-cursor-pagination.md) · [10](fintech/10-cursor-pagination.md)                                            | `641f95c` |
 | 13  | Socket.IO comparison                                           | ✅ done    | [L13](lessons/lesson-13-socketio-comparison.md) · [11](fintech/11-production-considerations.md)                                  | `6c80f13` |
-| 14  | Production considerations + final review                       | ✅ done    | [L14](lessons/lesson-14-production.md) · [11](fintech/11-production-considerations.md)                                           |           |
+| 14  | Production considerations + final review                       | ✅ done    | [L14](lessons/lesson-14-production.md) · [11](fintech/11-production-considerations.md)                                           | `df745c0` |
+| 15  | Testing real-time (tầng test, mock, convergence, flaky)        | ✅ done    | [L15](lessons/lesson-15-testing-realtime.md) · [12](fintech/12-testing-realtime.md)                                              |           |
 
 ## Nhật ký
+
+### 2026-12-03 — Lesson 15
+
+**Đã làm**
+
+- Convergence test (`apps/web/src/realtime/convergence.test.ts`): pipeline client thật, server Socket.IO giả có buffer replay (`testing/scripted-market.ts`), Drop 5% + Delay 10% với seed, 400 frame. Kết quả: quote khớp server, mỗi trade đếm đúng một lần, chỉ 1 snapshot. Thêm test tail loss.
+- `RealtimeDeps.faultRandom` (runtime.ts), `testing/seeded-random.ts`.
+- Leak test: 3 lần reconnect không nhân đôi listener.
+- Api: `eventually()` trong `io-test-app.ts`, bỏ 2 chỗ sleep cố định dùng để chờ việc sẽ xảy ra.
+- Topic doc mới [12-testing-realtime](fintech/12-testing-realtime.md). Rule docs và skill lesson-start nâng lên lesson 01–15, topic 01–12.
+- Test: web 144 (+3). Spec realtime api 48 pass. Typecheck, lint pass. Mutation thủ công (bỏ replay, cho duplicate qua) làm test fail đúng như mong đợi.
+
+**Quyết định quan trọng**
+
+- Thêm Lesson 15 và topic doc mới (bạn chọn). Làm trên `main` (bạn chọn).
+- Mock nguồn dữ liệu (REST, rAF, xúc xắc, giá), không mock `socket.io-client`.
+- Convergence test kiểm tra trạng thái cuối và bằng chứng lỗi đã xảy ra, không kiểm tra thứ tự recovery.
+
+**Câu hỏi của user trong buổi học**
+
+- Test WebSocket khác app thường ở đâu → [fintech/12](fintech/12-testing-realtime.md) Q1.
+- Dùng mock data hay sao → [fintech/12](fintech/12-testing-realtime.md) Q2.
+
+**Chưa làm / để sau**
+
+- Toàn bộ suite api chưa chạy được vì Docker không chạy (`P1001 localhost:5433`). Chạy `pnpm db:up && pnpm test` trước khi commit.
+- `runtime.test.ts` còn `delivered = sleep(30)` (bài tập 1 trong doc 12). Playwright và load test: bài tập.
 
 ### 2026-12-02 — Migration Socket.IO (branch `refactor/socketio`)
 
@@ -444,6 +472,6 @@ Cập nhật mỗi khi xong một lesson (skill `lesson-finish`).
 
 ## Ôn lại nhanh trước buổi sau
 
-1. Vẽ lại bốn lớp bảo vệ ở biên theo thứ tự (Origin → `maxPayload` → rate limit → zod) và nói vì sao thứ tự đó.
-2. Đọc `ClientConnection.sendFrame` trong `apps/api/src/realtime/client-connection.ts`: vì sao bỏ frame stream an toàn mà bỏ frame control thì không.
-3. Trước PR Socket.IO: liệt kê file client/server nào sẽ biến mất và file nào phải giữ (dùng bảng so sánh trong [fintech/11](fintech/11-production-considerations.md)).
+1. Vẽ lại ba tầng test (unit / component / integration) và nói mỗi tầng giả cái gì, không giả cái gì.
+2. Đọc `apps/web/src/realtime/convergence.test.ts`: vì sao phải gửi thêm một frame sạch sau khi tắt lỗi (tail loss), và vì sao có `sleep(600)` ở đó.
+3. Tự làm hỏng `StreamSync` (cho duplicate đi qua), chạy convergence test, rồi đọc thông báo lỗi.

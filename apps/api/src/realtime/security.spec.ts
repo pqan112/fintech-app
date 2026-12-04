@@ -2,7 +2,7 @@ import { ServerMetricsResponseSchema } from '@fintech/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { RATE_LIMIT_CLOSE_AFTER } from './client-connection.js';
 import { MAX_FRAME_BYTES } from './socket-io-adapter.js';
-import { startTestApp } from './testing/io-test-app.js';
+import { eventually, startTestApp } from './testing/io-test-app.js';
 
 /**
  * Lesson 14: the defences at the edge, after the Socket.IO migration.
@@ -65,9 +65,12 @@ describe('realtime security (Lesson 14, Socket.IO)', () => {
     const client = await t.connect();
     const raw: unknown = await client.socket.timeout(2000).emitWithAck('NOPE', {});
     expect(raw).toMatchObject({ ok: false });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    const m = await metrics();
-    expect(m.totals.framesIn).toBe(1);
+    // Lesson 15: poll until the counter moved, instead of a fixed 50 ms.
+    let m = await metrics();
+    await eventually(async () => {
+      m = await metrics();
+      expect(m.totals.framesIn).toBe(1);
+    });
     expect(m.totals.rejected).toEqual({ UNSUPPORTED_TYPE: 1 });
     expect(m.totals.framesOut).toBeGreaterThanOrEqual(3); // WELCOME, SIMULATOR_STATUS, the ack
     expect(m.memory.rssMb).toBeGreaterThan(0);

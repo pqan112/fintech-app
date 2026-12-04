@@ -73,3 +73,10 @@
 ## 14 Production considerations
 
 - Observability, security (WS auth/origin, rate limits, input validation), scaling (fan-out, sticky sessions, pub/sub), final architecture review.
+
+## 15 Testing real-time
+
+- Three layers: unit (hand-written frames, fake timers), component (real Socket.IO server, test-scripted), integration (real Nest app, seeded mock provider).
+- Mock data sources (REST, rAF, randomness), never the network library. Everything random is seeded.
+- Convergence test: full client pipeline under seeded drop/delay; final state equals server truth, every trade counted once; assert the faults really happened.
+- Flaky-test hygiene: `eventually()` for things that will happen, fixed sleep only for negative proof; listener-leak test across reconnects.

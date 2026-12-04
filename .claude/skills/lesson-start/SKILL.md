@@ -37,6 +37,7 @@ description: Start a lesson of the fintech real-time learning project. Use when 
 | 12  | Cursor pagination + infinite scroll + REST/WS sync                             | 10-cursor-pagination                        |
 | 13  | Socket.IO comparison (small separate demo + doc)                               | 11-production-considerations                |
 | 14  | Production considerations + observability + security + final review            | 11-production-considerations                |
+| 15  | Testing real-time: test layers, mocks, convergence under faults, flaky tests   | 12-testing-realtime                         |
 
 Each lesson also gets its own `docs/lessons/lesson-NN-<slug>.md` (see `.claude/rules/docs.md`).
 

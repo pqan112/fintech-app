@@ -121,7 +121,31 @@ describe('SocketClient (Socket.IO)', () => {
     server.kick();
     await eventually(() => expect(client.getSnapshot().state).toBe('DISCONNECTED'));
     expect(client.getSnapshot().lastDisconnect).toBe('io server disconnect');
-    await sleep(100);
+    await sleep(100); // negative proof (Lesson 15): a fixed wait proves nothing happens
     expect(client.getSnapshot().state).toBe('DISCONNECTED');
+  });
+
+  it('Lesson 15: three reconnects do not multiply listeners (one frame → one onEvent)', async () => {
+    const events: ServerEvent[] = [];
+    client.onEvent((e) => events.push(e));
+    await connected();
+    for (let total = 2; total <= 4; total++) {
+      server.dropTransport();
+      await server.connections(total);
+      await eventually(() => expect(client.getSnapshot().state).toBe('CONNECTED'));
+    }
+    expect(client.getSnapshot().reconnectCount).toBe(3);
+
+    server.send({
+      type: 'SERVER_TIME',
+      stream: 'control',
+      seq: 1,
+      timestamp: '2026-12-02T00:00:00.000Z',
+      payload: { serverTime: '2026-12-02T00:00:00.000Z' },
+    });
+    await eventually(() => expect(events).toHaveLength(1));
+    // Negative proof: a listener registered once per connect would deliver copies 2, 3, 4 now.
+    await sleep(50);
+    expect(events).toHaveLength(1);
   });
 });

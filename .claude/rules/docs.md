@@ -5,12 +5,12 @@ paths:
 
 # Documentation
 
-Docs live in two folders. Lesson numbers (01–14, code order) and topic numbers (01–11) are different sequences, so they are kept apart.
+Docs live in two folders. Lesson numbers (01–15, code order) and topic numbers (01–12) are different sequences, so they are kept apart.
 
 | Folder          | One file per | Numbered by    | Content                                                            |
 | --------------- | ------------ | -------------- | ------------------------------------------------------------------ |
-| `docs/lessons/` | lesson       | lesson (01–14) | short checkpoint: goal, what was built, decisions, tests           |
-| `docs/fintech/` | topic        | topic (01–11)  | the knowledge, full template below; several lessons extend one doc |
+| `docs/lessons/` | lesson       | lesson (01–15) | short checkpoint: goal, what was built, decisions, tests           |
+| `docs/fintech/` | topic        | topic (01–12)  | the knowledge, full template below; several lessons extend one doc |
 
 `docs/PLAN.md` tracks progress (roadmap, log, review list). It uses neither template.
 
@@ -20,6 +20,7 @@ Docs live in two folders. Lesson numbers (01–14, code order) and topic numbers
 01-websocket-basics  02-message-protocol  03-reconnection  04-sequence-and-replay
 05-rest-websocket-sync  06-dynamic-ui  07-websocket-performance  08-react-external-store
 09-request-animation-frame  10-cursor-pagination  11-production-considerations
+12-testing-realtime
 ```
 
 Each topic doc uses this template:
